@@ -13,6 +13,9 @@ let kv: Map<string, string>;
 let fetched: string[];
 let settings: Record<string, unknown>;
 let releaseFiles: (q: any) => any;
+// Ether's catalogue as the plugin sees it: catalog.get by key.
+let catalogGet: (id: string) => any;
+let catalogCalls: string[];
 
 const json = (body: unknown) => () => ({ status: 200, body: JSON.stringify(body) });
 const file = (name: string) => () => ({ status: 200, body: fixture(name) });
@@ -41,18 +44,25 @@ function reset() {
   offset = 0;
   kv = new Map();
   fetched = [];
+  catalogCalls = [];
+  catalogGet = () => {
+    throw new Error("not found");
+  };
   settings = { sources: "torrent" };
   releaseFiles = () => {
     throw new Error("release_files not expected");
   };
   routes = {
     "https://onepacerr.com/api/v1/metadata": file("metadata.json"),
+    // The fixture's lastUpdate: nothing has changed.
+    "https://onepacerr.com/api/v1/metadata/update": () => ({ status: 200, body: "2026-11-23T22:41:29.612Z" }),
   };
 }
 
 (globalThis as any).ether = {
   log: () => {},
-  settings: { get: () => settings },
+  // Most tests list placeholder episodes, so they're shown unless a test says otherwise.
+  settings: { get: () => ({ placeholders: "show", ...settings }) },
   kv: {
     get: (k: string) => kv.get(k) ?? null,
     put: (k: string, v: string) => void kv.set(k, v),
@@ -66,6 +76,12 @@ function reset() {
     },
   },
   sources: { resolve: (q: any) => releaseFiles(q) },
+  catalog: {
+    get: (id: string) => {
+      catalogCalls.push(id);
+      return catalogGet(id);
+    },
+  },
 };
 
 const { handle, setBundledData } = await import("../src/plugin.ts");
@@ -206,9 +222,10 @@ test("the preferred version comes first", () => {
   const ep = episode(1, 1);
   const standard = ep.hints.files[0];
   ep.hints.files = [standard, { ...standard, variant: "extended", file: "ext [ABCDEF01].mkv" }];
-  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["standard", "extended"]);
-  settings = { sources: "torrent", version: "extended" };
+  // The extended cut by default.
   assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["extended", "standard"]);
+  settings = { sources: "torrent", version: "standard" };
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["standard", "extended"]);
   // A frontend ticket pinned to one source gets only that source.
   assert.deepEqual(resolve(ep, { source: "standard" }).body.sources.map((s: any) => s.id), ["standard"]);
 });
@@ -229,15 +246,14 @@ test("item detail by id", () => {
   assert.equal(call("/ether/v1/kinds/onepace/items/arc-35").body.title, "Wano");
   assert.equal(call("/ether/v1/kinds/onepace/items/ep-1-4").body.title, "The First");
   assert.equal(call("/ether/v1/kinds/onepace/items/ep-9-9").status, 404);
-  assert.equal(call("/ether/v1/kinds/onepace/changes").status, 404);
 });
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const METADATA = "https://onepacerr.com/api/v1/metadata";
 
-test("the only request is the daily metadata fetch from onepacerr.com", () => {
-  settings = { sources: "torrent" };
+test("with daily updates, the only request is the daily metadata fetch", () => {
+  settings = { sources: "torrent", updateEvery: "daily" };
   browse({});
   browse({ parentId: "one-pace" });
   browse({ parentId: "arc-1" });
@@ -257,6 +273,7 @@ test("the only request is the daily metadata fetch from onepacerr.com", () => {
 });
 
 test("new episodes in the API reach the library at the next update", () => {
+  settings = { sources: "torrent", updateEvery: "daily" };
   browse({});
   assert.equal(browse({ parentId: "arc-1" }).body.items.length, 4);
   // OnePacerr adds an episode to Romance Dawn, in an unknown new bundle.
@@ -282,6 +299,7 @@ test("new episodes in the API reach the library at the next update", () => {
 });
 
 test("a failed daily fetch keeps stored data and waits a day", () => {
+  settings = { sources: "torrent", updateEvery: "daily" };
   browse({});
   advance(DAY + 1000);
   routes[METADATA] = () => ({ status: 503, body: "" });
@@ -329,8 +347,8 @@ test("poster sets", () => {
   settings = { sources: "torrent", posterSet: "mizzoufan523" };
   assert.equal(browse({}).body.items[0].art[0].url, poster("official", "poster.png"));
   assert.equal(browse({ parentId: "one-pace" }).body.items[1].art[0].url, poster("mizzoufan523", "Season01.png"));
-  // Changing sets needs no request.
-  assert.deepEqual(fetched, [METADATA]);
+  // Changing sets downloads nothing new.
+  assert.deepEqual(fetched.filter((u) => u === METADATA), [METADATA]);
 });
 
 test("a poster file's Git blob id is part of its link", () => {
@@ -495,9 +513,51 @@ test("a search that never finishes stops blocking torrents", () => {
   const res = resolve(ep);
   assert.equal(res.status, 200);
   assert.deepEqual(res.body.sources.map((s: any) => s.id), ["standard"]);
-  // Usenet only keeps waiting longer.
+  // Usenet only says the search is still running, within Ether's 25 s wait.
   settings = { sources: "usenet" };
+  kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 10_000));
   assert.equal(resolve(ep).body.pending, true);
+  kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 21_000));
+  const searching = resolve(ep);
+  assert.equal(searching.status, 503);
+  assert.equal(searching.body.error.code, "usenet_searching");
+  // A search with nothing to show after 10 minutes has stopped.
+  kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 11 * 60_000));
+  assert.equal(resolve(ep).body.error.code, "usenet_search_failed");
+});
+
+test("Usenet only says when the search itself failed", () => {
+  settings = { sources: "usenet" };
+  releaseFiles = () => {
+    throw new Error("no indexers configured");
+  };
+  const ep = episode(1, 2);
+  resolve(ep);
+  runJob(ep);
+  const res = resolve(ep);
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error.code, "usenet_search_failed");
+  assert.match(res.body.error.message, /no indexers configured/);
+});
+
+test("a saved bundle listing keeps the torrent as a fallback when Usenet has the episode", () => {
+  const BUNDLE_LIST = [
+    { index: 2, path: "[One Pace][1-7] Romance Dawn [1080p]/[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv", size: 1 },
+  ];
+  const NZB = { ...SINGLE, title: "[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701]", nzbUrl: "https://indexer.example/getnzb/ep3" };
+  const ep = episode(1, 3);
+  delete ep.hints.files[0].file;
+  // An earlier torrent play listed the bundle.
+  settings = { sources: "torrent" };
+  releaseFiles = (q) => ({ candidates: [{ infoHash: q.infoHash, files: BUNDLE_LIST }] });
+  assert.equal(resolve(ep).body.sources[0].release.file, "[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv");
+  // Now Usenet has it too: the torrent still follows as the fallback.
+  settings = {};
+  usenet({ "One Pace Romance Dawn": [NZB] });
+  runJob(ep);
+  const sources = resolve(ep).body.sources;
+  assert.deepEqual(sources.map((s: any) => s.id), ["usenet-standard", "standard"]);
+  assert.equal(sources[1].release.file, "[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv");
 });
 
 test("torrents first, and a ticket pinned to the Usenet source", () => {
@@ -628,7 +688,7 @@ test("poster links go through the wsrv.nl image cache, which Ether caches for a 
 });
 
 test("the catalogue updates at the configured hour (UTC by default)", () => {
-  settings = { sources: "torrent", updateHour: "4" };
+  settings = { sources: "torrent", updateEvery: "daily", updateHour: "4" };
   // Start at 05:30 UTC.
   const start = new Date(Date.now());
   start.setUTCHours(5, 30, 0, 0);
@@ -705,96 +765,12 @@ test("changing the hour never brings two updates within 12 hours", () => {
   assert.equal(fetched.filter((u) => u === METADATA).length, 1);
 });
 
-/** Moves the test clock to a UTC time. */
-function setClock(iso: string) {
-  offset += Date.parse(iso) - Date.now();
-}
 const metadataCalls = () => fetched.filter((u) => u === METADATA).length;
 
-test("Update time is in the chosen time zone, with daylight saving (New York)", () => {
-  settings = { sources: "torrent", updateHour: "4", timeZone: "America/New_York" };
-  // Summer: 04:00 in New York is 08:00 UTC (UTC−4).
-  setClock("2026-07-10T09:00:00Z");
-  browse({});
-  assert.equal(metadataCalls(), 1);
-  advance(22 * HOUR + 30 * 60 * 1000); // 07:30 UTC next day: 03:30 in New York
-  browse({});
-  assert.equal(metadataCalls(), 1);
-  advance(HOUR); // 08:30 UTC: 04:30 in New York
-  browse({});
-  assert.equal(metadataCalls(), 2);
-  // Winter: 04:00 in New York is 09:00 UTC (UTC−5).
-  reset();
-  fixtureBundled();
-  settings = { sources: "torrent", updateHour: "4", timeZone: "America/New_York" };
-  setClock("2026-01-10T10:00:00Z");
-  browse({});
-  advance(22 * HOUR + 30 * 60 * 1000); // 08:30 UTC: 03:30 in New York
-  browse({});
-  assert.equal(metadataCalls(), 1);
-  advance(HOUR); // 09:30 UTC: 04:30 in New York
-  browse({});
-  assert.equal(metadataCalls(), 2);
-});
-
-test("Update time follows European and Australian daylight saving", () => {
-  // Paris in summer is UTC+2: 04:00 there is 02:00 UTC.
-  settings = { sources: "torrent", updateHour: "4", timeZone: "Europe/Paris" };
-  setClock("2026-06-01T03:00:00Z");
-  browse({});
-  advance(22 * HOUR + 30 * 60 * 1000); // 01:30 UTC
-  browse({});
-  assert.equal(metadataCalls(), 1);
-  advance(HOUR); // 02:30 UTC
-  browse({});
-  assert.equal(metadataCalls(), 2);
-  // Sydney in January is UTC+11: 04:00 there is 17:00 UTC the day before.
-  reset();
-  fixtureBundled();
-  settings = { sources: "torrent", updateHour: "4", timeZone: "Australia/Sydney" };
-  setClock("2026-01-10T18:00:00Z");
-  browse({});
-  advance(22 * HOUR + 30 * 60 * 1000); // 16:30 UTC
-  browse({});
-  assert.equal(metadataCalls(), 1);
-  advance(HOUR); // 17:30 UTC
-  browse({});
-  assert.equal(metadataCalls(), 2);
-});
-
-test("a half-hour time zone (India, UTC+5:30)", () => {
-  settings = { sources: "torrent", updateHour: "4", timeZone: "Asia/Kolkata" };
-  setClock("2026-03-01T00:00:00Z"); // 05:30 in India
-  browse({});
-  advance(22 * HOUR + 15 * 60 * 1000); // 22:15 UTC: 03:45 in India
-  browse({});
-  assert.equal(metadataCalls(), 1);
-  advance(30 * 60 * 1000); // 22:45 UTC: 04:15 in India
-  browse({});
-  assert.equal(metadataCalls(), 2);
-});
-
-test("12-hour updates at a set hour use the time zone too", () => {
-  settings = { sources: "torrent", updateEvery: "12h", updateHour: "4", timeZone: "Asia/Tokyo" };
-  // 04:00 and 16:00 in Tokyo are 19:00 and 07:00 UTC.
-  setClock("2026-05-01T08:00:00Z");
-  browse({});
-  advance(10 * HOUR + 30 * 60 * 1000); // 18:30 UTC
-  browse({});
-  assert.equal(metadataCalls(), 1);
-  advance(HOUR); // 19:30 UTC
-  browse({});
-  assert.equal(metadataCalls(), 2);
-  advance(11 * HOUR); // 06:30 UTC
-  browse({});
-  assert.equal(metadataCalls(), 2);
-  advance(HOUR); // 07:30 UTC
-  browse({});
-  assert.equal(metadataCalls(), 3);
-});
-
 test("episodes get a 16:9 image cut from their arc's poster", () => {
-  const crop = "&w=1280&h=720&fit=cover&a=top&output=jpg&q=85";
+  // A piratezekk poster without a listed size is taken as 1000x1500: the piece
+  // starts 7% from the left and 8% down, 86% of the width, at 16:9.
+  const crop = "&cx=70&cy=120&cw=860&ch=484&precrop&w=1280&h=720&fit=cover&output=jpg&q=85";
   const ep = episode(1, 2);
   assert.deepEqual(ep.art, [{ role: "thumb", url: poster("piratezekk", "Season01.png") + crop }]);
   // Level-only walks and item detail carry it too.
@@ -803,7 +779,7 @@ test("episodes get a 16:9 image cut from their arc's poster", () => {
   assert.equal(call("/ether/v1/kinds/onepace/items/ep-35-1").body.art[0].url, poster("piratezekk", "Season35.png") + crop);
   // An arc without a poster in the set uses the show's.
   settings = { sources: "torrent", posterSet: "official" };
-  assert.equal(episode(0, 1).art[0].url, poster("official", "poster.png") + crop);
+  assert.equal(episode(0, 1).art[0].url, poster("official", "poster.png") + "&cx=128&cy=528&cw=811&ch=456&precrop&w=1280&h=720&fit=cover&output=jpg&q=85");
   // No posters, no episode images.
   settings = { sources: "torrent", posterSet: "none" };
   assert.equal(episode(1, 2).art, undefined);
@@ -913,4 +889,442 @@ test("a post with the API's CRC32 wins over an earlier one matched only by name"
   resolve(ep);
   runJob(ep);
   assert.deepEqual(resolve(ep).body.sources.map((s: any) => [s.id, s.release.nzbRef]), [["usenet-standard", "ref-current"]]);
+});
+
+// ---------- update checks ----------
+
+const UPDATE = "https://onepacerr.com/api/v1/metadata/update";
+const MIN = 60 * 1000;
+const updateChecks = () => fetched.filter((u) => u === UPDATE).length;
+const metadataFetches = () => fetched.filter((u) => u === METADATA).length;
+
+/** One Ether sync: a walk from the root, 15 minutes after the last. */
+function sync() {
+  advance(15 * MIN);
+  browse({});
+  browse({ parentId: "one-pace" });
+}
+
+test("Update catalogue is daily by default, with no update checks", () => {
+  settings = { sources: "torrent" };
+  browse({});
+  for (let i = 0; i < 8; i++) sync();
+  assert.equal(updateChecks(), 0);
+  assert.equal(metadataFetches(), 1);
+  advance(DAY);
+  browse({});
+  assert.equal(metadataFetches(), 2);
+});
+
+test("every 30 minutes asks for the last change every 30 minutes", () => {
+  settings = { sources: "torrent", updateEvery: "30m" };
+  browse({});
+  assert.equal(metadataFetches(), 1);
+  for (let i = 0; i < 8; i++) sync(); // two hours of syncs
+  assert.equal(updateChecks(), 4);
+  // Nothing changed, so the whole set isn't fetched again.
+  assert.equal(metadataFetches(), 1);
+});
+
+test("15-minute and hourly checks, and none on longer schedules", () => {
+  for (const [value, perTwoHours] of [["15m", 8], ["60m", 2], ["daily", 0]] as const) {
+    reset();
+    fixtureBundled();
+    settings = { sources: "torrent", updateEvery: value };
+    browse({});
+    for (let i = 0; i < 8; i++) sync();
+    assert.equal(updateChecks(), perTwoHours, value);
+  }
+});
+
+test("a change at OnePacerr reaches the library at the next check", () => {
+  settings = { sources: "torrent", updateEvery: "15m" };
+  browse({});
+  assert.equal(browse({ parentId: "arc-1" }).body.items.length, 4);
+  // OnePacerr adds an episode and reports a new last change.
+  const meta = JSON.parse(fixture("metadata.json"));
+  meta.lastUpdate = "2026-11-24T08:00:00.000Z";
+  meta.arcs.find((a: any) => a.arc === 1).episodes.push({
+    arc: 1,
+    episode: 5,
+    title: "A New Episode",
+    files: { standard: { CRC32: "0BADF00D", hash: "ab".repeat(20), magnetURI: "magnet:?xt=urn:btih:" + "ab".repeat(20) } },
+  });
+  routes[METADATA] = json(meta);
+  routes[UPDATE] = () => ({ status: 200, body: meta.lastUpdate });
+  sync();
+  assert.equal(metadataFetches(), 2);
+  assert.equal(browse({ parentId: "arc-1" }).body.items.length, 5);
+  // Up to date again: the next check fetches nothing more.
+  sync();
+  assert.equal(metadataFetches(), 2);
+});
+
+test("a failing update check keeps the stored library and asks again later", () => {
+  settings = { sources: "torrent", updateEvery: "15m" };
+  browse({});
+  routes[UPDATE] = () => ({ status: 503, body: "" });
+  sync();
+  assert.equal(metadataFetches(), 1);
+  assert.equal(browse({}).status, 200);
+  routes[UPDATE] = () => {
+    throw new Error("network down");
+  };
+  sync();
+  assert.equal(browse({}).status, 200);
+  assert.equal(metadataFetches(), 1);
+});
+
+// ---------- episode images ----------
+
+// One Piece in Ether's catalogue: season 1 holds anime episodes 1-61, season 2
+// 62-77, season 3 78-91. Episode keys are 4*10^15 + 37854*10^7 + season*10^4 + episode.
+const SEASON_RANGES: [number, number, number][] = [
+  [1, 1, 61],
+  [2, 62, 77],
+  [3, 78, 91],
+];
+function onePieceCatalogue(stills: Record<number, string> = {}) {
+  return (id: string) => {
+    // Season keys: 3*10^15 + 37854*10^4 + season.
+    const sk = Number(id) - (3e15 + 37854e4);
+    if (sk >= 0 && sk < 1e4) {
+      if (!SEASON_RANGES.some(([s]) => s === sk)) throw new Error("not found");
+      return { id, title: `Season ${sk}`, type: "season" };
+    }
+    const n = Number(id) - (4e15 + 37854e7);
+    const season = Math.floor(n / 1e4);
+    const ep = n % 1e4;
+    const range = SEASON_RANGES.find(([s]) => s === season);
+    if (!range || ep < range[1] || ep > range[2]) throw new Error("not found");
+    return { id, title: `Episode ${ep}`, type: "episode", posterPath: stills[ep] ?? `/still${ep}.jpg` };
+  };
+}
+
+test("episodes show their first anime episode's still from Ether's catalogue", () => {
+  catalogGet = onePieceCatalogue();
+  // Romance Dawn 02 covers anime episode 1, Romance Dawn 03 covers "2, 19".
+  assert.equal(episode(1, 2).art[0].url, "https://image.tmdb.org/t/p/w780/still1.jpg");
+  assert.equal(episode(1, 3).art[0].url, "https://image.tmdb.org/t/p/w780/still2.jpg");
+  // The lookups used One Piece's catalogue episode keys.
+  assert.ok(catalogCalls.includes("4000378540010001"));
+  // Known stills aren't looked up again.
+  const calls = catalogCalls.length;
+  episode(1, 2);
+  browse({ parentId: "arc-1" });
+  assert.equal(catalogCalls.length, calls);
+});
+
+test("a lookup moves forward through the seasons that hold later episodes", () => {
+  catalogGet = onePieceCatalogue();
+  // Wano's episodes cover anime episodes far beyond these seasons: no still,
+  // so they keep the arc poster crop, and the misses are remembered.
+  const wano = browse({ parentId: "arc-35" }).body.items;
+  assert.match(wano[0].art[0].url, /posters\/piratezekk\/Season35\.png.*&precrop/);
+  const calls = catalogCalls.length;
+  browse({ parentId: "arc-35" });
+  assert.equal(catalogCalls.length, calls, "misses are not retried at once");
+  // A day later they are.
+  advance(DAY + 1000);
+  browse({});
+  browse({ parentId: "arc-35" });
+  assert.ok(catalogCalls.length > calls);
+});
+
+test("a lookup walks forward through seasons it hasn't seen, and stops after the last", () => {
+  catalogGet = onePieceCatalogue();
+  // Nothing is known yet; episode 80 is in season 3.
+  const meta = JSON.parse(fixture("metadata.json"));
+  meta.arcs.find((a: any) => a.arc === 1).episodes[0].animeEpisodes = "80";
+  routes[METADATA] = json(meta);
+  assert.equal(episode(1, 1).art[0].url, "https://image.tmdb.org/t/p/w780/still80.jpg");
+  // Wano's anime episodes are past the last season: the walk stops at season 4, which doesn't exist.
+  const before = catalogCalls.length;
+  browse({ parentId: "arc-35" });
+  const walked = catalogCalls.slice(before);
+  assert.ok(walked.includes("3000000378540004"));
+  assert.ok(!walked.some((id) => id === "3000000378540005"));
+});
+
+test("lookups wait until Ether has stored One Piece", () => {
+  // Ether hasn't loaded the show yet: season 1 isn't there.
+  catalogGet = () => {
+    throw new Error("not found");
+  };
+  assert.match(episode(1, 2).art[0].url, /posters\/piratezekk\/Season01\.png/);
+  assert.deepEqual(catalogCalls, ["3000000378540001"]);
+  // Once it has, the next sync finds the stills: nothing was marked missing.
+  catalogGet = onePieceCatalogue();
+  assert.equal(episode(1, 2).art[0].url, "https://image.tmdb.org/t/p/w780/still1.jpg");
+});
+
+test("an episode with no still in the catalogue keeps the arc poster crop", () => {
+  catalogGet = onePieceCatalogue({ 1: "" });
+  assert.match(episode(1, 2).art[0].url, /posters\/piratezekk\/Season01\.png.*&precrop/);
+  assert.equal(episode(1, 3).art[0].url, "https://image.tmdb.org/t/p/w780/still2.jpg");
+});
+
+test("a refused catalogue is left alone for a day", () => {
+  catalogGet = () => {
+    throw new Error("plugins: permission denied: catalog");
+  };
+  assert.match(episode(1, 2).art[0].url, /posters\/piratezekk\/Season01\.png/);
+  assert.equal(catalogCalls.length, 1);
+  browse({ parentId: "arc-1" });
+  browse({ parentId: "arc-35" });
+  assert.equal(catalogCalls.length, 1);
+  advance(DAY + 1000);
+  catalogGet = onePieceCatalogue();
+  browse({});
+  assert.equal(episode(1, 2).art[0].url, "https://image.tmdb.org/t/p/w780/still1.jpg");
+});
+
+test("Arc poster and None skip the catalogue", () => {
+  catalogGet = onePieceCatalogue();
+  settings = { sources: "torrent", episodeImages: "poster" };
+  assert.match(episode(1, 2).art[0].url, /posters\/piratezekk\/Season01\.png.*&precrop/);
+  settings = { sources: "torrent", episodeImages: "none" };
+  assert.equal(episode(1, 2).art, undefined);
+  assert.equal(catalogCalls.length, 0);
+});
+
+test("the first anime episode is read from the API's text", async () => {
+  const { firstAnimeEpisode } = await import("../src/plugin.ts");
+  assert.equal(firstAnimeEpisode("31-32"), 31);
+  assert.equal(firstAnimeEpisode("2, 19"), 2);
+  assert.equal(firstAnimeEpisode("Ep.5"), 5);
+  assert.equal(firstAnimeEpisode("Episode of East Blue, 312 (Intro)"), 312);
+  assert.equal(firstAnimeEpisode(""), undefined);
+});
+
+test("an episode whose first anime episode has no still uses the next one it covers", () => {
+  catalogGet = onePieceCatalogue({ 1: "", 2: "" });
+  const meta = JSON.parse(fixture("metadata.json"));
+  meta.arcs.find((a: any) => a.arc === 1).episodes[0].animeEpisodes = "1-3";
+  routes[METADATA] = json(meta);
+  assert.equal(episode(1, 1).art[0].url, "https://image.tmdb.org/t/p/w780/still3.jpg");
+});
+
+test("an episode the catalogue has without a still is asked about again a day later", () => {
+  catalogGet = onePieceCatalogue({ 1: "" });
+  assert.match(episode(1, 2).art[0].url, /posters\/piratezekk\/Season01\.png/);
+  // TMDB adds the still later.
+  catalogGet = onePieceCatalogue();
+  assert.match(episode(1, 2).art[0].url, /posters\/piratezekk\/Season01\.png/, "not at once");
+  advance(DAY + 1000);
+  browse({});
+  assert.equal(episode(1, 2).art[0].url, "https://image.tmdb.org/t/p/w780/still1.jpg");
+});
+
+test("the anime episodes an episode covers are read from the API's text", async () => {
+  const { animeEpisodeNumbers } = await import("../src/plugin.ts");
+  assert.deepEqual(animeEpisodeNumbers("1028,1031-1032"), [1028, 1031, 1032]);
+  assert.deepEqual(animeEpisodeNumbers("1032-1034"), [1032, 1033, 1034]);
+  assert.deepEqual(animeEpisodeNumbers("2, 19"), [2, 19]);
+  assert.equal(animeEpisodeNumbers("1-100").length, 8, "long ranges are cut short");
+  assert.deepEqual(animeEpisodeNumbers(""), []);
+});
+
+test("episode images follow the chosen order of preference", () => {
+  catalogGet = onePieceCatalogue({ 1: "" });
+  const crop = /posters\/piratezekk\/Season01\.png.*&precrop/;
+  // Romance Dawn 03 has a still (anime episode 2); Romance Dawn 02 doesn't (anime episode 1).
+  settings = { sources: "torrent", episodeImages: "poster_still" };
+  assert.match(episode(1, 3).art[0].url, crop);
+  settings = { sources: "torrent", episodeImages: "still" };
+  assert.equal(episode(1, 3).art[0].url, "https://image.tmdb.org/t/p/w780/still2.jpg");
+  assert.equal(episode(1, 2).art, undefined);
+  // With no poster set, "Arc poster, then catalogue still" uses the still.
+  settings = { sources: "torrent", episodeImages: "poster_still", posterSet: "none" };
+  assert.equal(episode(1, 3).art[0].url, "https://image.tmdb.org/t/p/w780/still2.jpg");
+  // The development builds' "anime" means the default order.
+  settings = { sources: "torrent", episodeImages: "anime" };
+  assert.equal(episode(1, 3).art[0].url, "https://image.tmdb.org/t/p/w780/still2.jpg");
+  assert.match(episode(1, 2).art[0].url, crop);
+});
+
+test("quick update modes still read the whole set once a week", () => {
+  settings = { sources: "torrent", updateEvery: "60m" };
+  browse({});
+  for (let i = 0; i < 6 * 24; i++) {
+    advance(HOUR);
+    browse({});
+  }
+  assert.equal(metadataFetches(), 1);
+  advance(DAY + HOUR);
+  browse({});
+  assert.equal(metadataFetches(), 2);
+});
+
+test("the arc poster crop uses each poster's own size and stays inside it", async () => {
+  const { posterCrop } = await import("../src/plugin.ts");
+  setBundledData(
+    { files: FIXTURE_FILES },
+    { posters: { ...FIXTURE_POSTERS, official: [{ name: "Season08.jpg", w: 756, h: 1134 }], mizzoufan523: [{ name: "Season01.png", w: 1000, h: 1500 }] } },
+  );
+  // A smaller official poster: the same fractions of its own size.
+  assert.match(posterCrop(poster("official", "Season08.jpg")), /&cx=91&cy=374&cw=575&ch=323&precrop/);
+  // mizzoufan523's artwork fills the poster: the piece sits lower, clear of the logo.
+  assert.match(posterCrop(poster("mizzoufan523", "Season01.png")), /&cx=50&cy=420&cw=900&ch=506&precrop/);
+  // Image sizes are read from the start of PNG and JPEG files.
+  // @ts-ignore: plain ES module
+  const { imageSize } = await import("../scripts/data-format.mjs");
+  const png = new Uint8Array(24);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  png.set([0, 0, 0x03, 0xe8, 0, 0, 0x05, 0xdc], 16);
+  assert.deepEqual(imageSize(png), [1000, 1500]);
+  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x04, 0x6e, 0x02, 0xf4, 3, 0, 0, 0, 0]);
+  assert.deepEqual(imageSize(jpg), [756, 1134]);
+});
+
+// ---------- console page and refresh ----------
+
+test("Refresh catalogue now reads OnePacerr again at once and retries missing stills", () => {
+  settings = { sources: "torrent", updateEvery: "daily" };
+  browse({});
+  assert.equal(metadataFetches(), 1);
+  // A failed fetch is normally not retried for a day.
+  advance(DAY + 1000);
+  routes[METADATA] = () => ({ status: 503, body: "" });
+  browse({});
+  routes[METADATA] = file("metadata.json");
+  kv.set("animestills", JSON.stringify({ found: { "2": [1, "/s2.jpg"] }, missing: { "1": Date.now() } }));
+  const res = call("/ether/action/refresh");
+  assert.equal(res.status, 200);
+  assert.match(res.body.toast, /refreshed: 3 arcs, 16 episodes/);
+  assert.equal(res.body.refresh, true);
+  assert.equal(metadataFetches(), 3);
+  // Known stills are kept; misses are forgotten.
+  assert.deepEqual(JSON.parse(kv.get("animestills") as string), { found: { "2": [1, "/s2.jpg"] }, missing: {} });
+});
+
+test("a failed refresh says so", () => {
+  routes[METADATA] = () => ({ status: 503, body: "" });
+  const res = call("/ether/action/refresh");
+  assert.equal(res.status, 200);
+  assert.equal(res.body.toast.kind, "error");
+  assert.match(res.body.toast.text, /HTTP 503/);
+});
+
+test("the console page shows the catalogue and the refresh button", () => {
+  settings = { sources: "torrent", updateEvery: "60m" };
+  browse({});
+  const res = call("/ether/view/status");
+  assert.equal(res.status, 200);
+  assert.equal(res.body.spec.specVersion, 1);
+  assert.equal(res.body.data.arcs, "3");
+  assert.equal(res.body.data.episodes, "16");
+  assert.equal(res.body.data.schedule, "Update catalogue: Every hour");
+  assert.match(res.body.data.changed, /2026-11-23 22:41 UTC/);
+  const json = JSON.stringify(res.body.spec);
+  assert.ok(json.includes('"widget":"ether.actionButton","props":{"label":"$t:status_refresh","action":"refresh"}'));
+});
+
+test("placeholder episodes can be hidden, with arcs left empty and counts adjusted", () => {
+  // In the fixture, Specials 1, 2, 4, 8, 9 and 10 have no released file.
+  assert.equal(browse({ parentId: "arc-0" }).body.items.length, 10);
+  assert.equal(browse({}).body.items[0].leafCount, 16);
+  settings = { sources: "torrent", placeholders: "hide" };
+  const specials = browse({ parentId: "arc-0" }).body.items;
+  assert.deepEqual(specials.map((e: any) => e.index), [3, 5, 6, 7]);
+  const arcs = browse({ parentId: "one-pace" }).body.items;
+  assert.equal(arcs.find((a: any) => a.id === "arc-0").childCount, 4);
+  // Wano's "[ONI]" stand-in cut is hidden too.
+  const show = browse({}).body.items[0];
+  assert.equal(show.leafCount, 9);
+  assert.equal(call("/ether/v1/kinds/onepace/items/ep-0-1").status, 404);
+  assert.ok(browse({ level: "episode", limit: 100 }).body.items.every((e: any) => e.playable));
+  // An arc with nothing released is left out.
+  const meta = JSON.parse(fixture("metadata.json"));
+  for (const e of meta.arcs.find((a: any) => a.arc === 0).episodes) delete e.files;
+  routes[METADATA] = json(meta);
+  kv.clear();
+  assert.deepEqual(browse({ parentId: "one-pace" }).body.items.map((a: any) => a.id), ["arc-1", "arc-35"]);
+});
+
+test("placeholder episodes are hidden by default", () => {
+  settings = { sources: "torrent", placeholders: undefined };
+  assert.deepEqual(browse({ parentId: "arc-0" }).body.items.map((e: any) => e.index), [3, 5, 6, 7]);
+  assert.ok(!browse({ parentId: "arc-35" }).body.items.some((e: any) => e.index === 64));
+});
+
+test("stand-in cuts like [ONI] count as placeholders", async () => {
+  const { isStandIn } = await import("../src/plugin.ts");
+  assert.ok(isStandIn({ title: "[ONI] This is Otama!!", animeEpisodes: "" }));
+  assert.ok(isStandIn({ title: "[SHAVED] Kuma Cut 04", animeEpisodes: "" }));
+  assert.ok(!isStandIn({ title: "Anarchy in the BM", animeEpisodes: "1032-1034" }));
+  assert.ok(!isStandIn({ title: "[Intro] Something", animeEpisodes: "312" }));
+  // The fixture's Wano 64 is "[ONI] This is Otama!!". Shown, it plays like any episode.
+  const next = 64;
+  const shown = browse({ parentId: "arc-35" }).body.items;
+  const oni = shown.find((e: any) => e.index === next);
+  assert.ok(oni && oni.playable && !oni.unavailable);
+  // Hidden, it's left out.
+  settings = { sources: "torrent", placeholders: "hide" };
+  const hidden = browse({ parentId: "arc-35" }).body.items;
+  assert.equal(hidden.length, shown.length - 1);
+  assert.ok(!hidden.some((e: any) => e.index === next));
+});
+
+// ---------- change feed ----------
+
+const changesCall = (cursor: string, limit = 500) => call("/ether/v1/kinds/onepace/changes", { cursor, limit }).body;
+
+test("the change feed answers a sync with nothing new in one call", () => {
+  const start = changesCall("", 1);
+  assert.deepEqual([start.upserts, start.deletes, start.complete], [[], [], true]);
+  assert.match(start.nextCursor, /^v1\.[0-9a-f]+$/);
+  const again = changesCall(start.nextCursor);
+  assert.deepEqual([again.upserts, again.deletes, again.complete, again.nextCursor], [[], [], true, start.nextCursor]);
+});
+
+test("the change feed sends only the items that changed, in pages", () => {
+  const start = changesCall("").nextCursor;
+  // A new poster set changes the show's, every arc's and every episode's image.
+  settings = { sources: "torrent", posterSet: "official" };
+  const all = browse({ level: "episode", limit: 100 }).body.items.length + 1 + browse({ parentId: "one-pace" }).body.items.length;
+  const pages: any[] = [];
+  let cursor = start;
+  for (let i = 0; i < 10; i++) {
+    const p = changesCall(cursor, 8);
+    pages.push(p);
+    cursor = p.nextCursor;
+    if (p.complete) break;
+  }
+  const upserts = pages.flatMap((p) => p.upserts);
+  assert.ok(pages.length > 1, "paged at the limit");
+  assert.ok(upserts.length > 0 && upserts.length <= all);
+  assert.equal(new Set(upserts.map((u: any) => u.id)).size, upserts.length);
+  assert.equal(upserts[0].id, "one-pace", "parents come first");
+  // Caught up.
+  const after = changesCall(cursor);
+  assert.deepEqual([after.upserts.length, after.deletes.length], [0, 0]);
+});
+
+test("hidden placeholder episodes arrive as deletes", () => {
+  const start = changesCall("").nextCursor;
+  settings = { sources: "torrent", placeholders: "hide" };
+  const p = changesCall(start);
+  assert.deepEqual(p.deletes.sort(), ["ep-0-1", "ep-0-10", "ep-0-2", "ep-0-4", "ep-0-8", "ep-0-9", "ep-35-64"]);
+  // The Specials arc and the show changed their counts.
+  assert.ok(p.upserts.some((u: any) => u.id === "arc-0"));
+  assert.ok(p.upserts.some((u: any) => u.id === "one-pace"));
+});
+
+test("an unknown cursor gets every item once, and a fresh cursor", () => {
+  const p = changesCall("v1.deadbeef");
+  assert.equal(p.upserts.length, 1 + 3 + 16);
+  assert.equal(p.deletes.length, 0);
+  assert.equal(p.complete, true);
+  assert.deepEqual(changesCall(p.nextCursor).upserts, []);
+});
+
+test("snapshots are capped", () => {
+  for (const set of ["official", "piratezekk", "mizzoufan523", "none"]) {
+    for (const ep of ["still_poster", "poster", "none"]) {
+      settings = { sources: "torrent", posterSet: set, episodeImages: ep };
+      changesCall("");
+    }
+  }
+  assert.ok([...kv.keys()].filter((k) => k.startsWith("snap:")).length <= 10);
 });

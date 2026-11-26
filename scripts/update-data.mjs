@@ -3,7 +3,7 @@
 //   npm run update-data
 // The plugin itself never contacts GitHub; these files are its only copy.
 import { writeFileSync } from "node:fs";
-import { buildFileLists, buildPosterList } from "./data-format.mjs";
+import { buildFileLists, buildPosterList, imageSize } from "./data-format.mjs";
 
 const UA = { "User-Agent": "ether-plugin-one-pace data script" };
 const CDN = (repo, path) => `https://cdn.jsdelivr.net/gh/eltharynd/${repo}@main/${path}`;
@@ -21,6 +21,16 @@ const files = buildFileLists(await json(CDN("one-pace-api", "pre-processed/magne
 ]);
 const posters = {};
 for (const set of SETS) posters[set] = buildPosterList(await json(`https://api.github.com/repos/eltharynd/OnePacerr/contents/posters/${set}?ref=main`));
+
+// Each poster's pixel size, from the start of the file: the episode images
+// are crops of the posters, measured in pixels.
+for (const set of SETS) {
+  for (const p of posters[set]) {
+    const r = await fetch(`https://raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${encodeURIComponent(p.name)}`, { headers: { ...UA, Range: "bytes=0-65535" } });
+    const size = r.ok ? imageSize(new Uint8Array(await r.arrayBuffer())) : undefined;
+    if (size) [p.w, p.h] = size;
+  }
+}
 
 const at = new Date().toISOString();
 writeFileSync(new URL("../data/filelists.json", import.meta.url), JSON.stringify({ at, files }) + "\n");

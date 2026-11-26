@@ -3,7 +3,7 @@
 ## Layout
 
 - `src/plugin.ts`: the plugin, a hosted TypeScript plugin that Ether compiles and runs in its QuickJS runtime.
-- `data/filelists.json` and `data/posters.json`: the bundle file lists and poster set lists shipped with the plugin.
+- `data/filelists.json` and `data/posters.json`: the bundle file lists and poster set lists shipped with the plugin. The poster list carries each poster's pixel size, which the arc poster crop (`POSTER_CROPS` in `src/plugin.ts`, per set) is measured in.
 - `scripts/update-data.mjs`: rebuilds `data/` from the one-pace-api and OnePacerr repositories. `scripts/data-format.mjs` holds the formats, shared with the tests.
 - `tests/plugin.test.ts`: offline tests that replay recorded OnePacerr data (`tests/fixtures/`) through the handler with a mocked host. `tests/fixtures.json` holds the resolve cases `ether plugin test` runs in Ether's runtime.
 

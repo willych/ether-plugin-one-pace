@@ -30,3 +30,24 @@ export function buildPosterList(listing) {
     .map((f) => (f.sha ? { name: f.name, sha: f.sha } : { name: f.name }))
     .sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
 }
+
+/** An image's [width, height] from the first bytes of a PNG or JPEG, or undefined. */
+export function imageSize(bytes) {
+  const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const u16 = (i) => (b[i] << 8) | b[i + 1];
+  const u32 = (i) => ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return [u32(16), u32(20)];
+  if (b[0] === 0xff && b[1] === 0xd8) {
+    let i = 2;
+    while (i + 9 < b.length) {
+      if (b[i] !== 0xff) {
+        i++;
+        continue;
+      }
+      const marker = b[i + 1];
+      if (marker >= 0xc0 && marker <= 0xc3) return [u16(i + 7), u16(i + 5)];
+      i += 2 + u16(i + 2);
+    }
+  }
+  return undefined;
+}

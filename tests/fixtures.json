@@ -95,11 +95,11 @@
       "wantStatus": 502
     },
     {
-      "name": "no change feed",
+      "name": "the change feed reads the catalogue, which is offline here",
       "method": "POST",
       "path": "/ether/v1/kinds/onepace/changes",
       "body": {},
-      "wantStatus": 404
+      "wantStatus": 502
     },
     {
       "name": "the Usenet job stops at the network boundary offline",

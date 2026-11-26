@@ -1,14 +1,15 @@
 {
   "id": "com.willych.onepace.catalogue",
   "name": "One Pace",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "One Pace, the One Piece fan edit missing from TMDB and TheTVDB, as a library of arcs and episodes, played through your providers.",
   "ether": {
     "protocol": 1,
     "kind": "content",
     "capabilities": [
       "catalog_provider",
-      "kind_resolver"
+      "kind_resolver",
+      "ui"
     ],
     "summary": "$t:summary",
     "icon": "assets/icon.svg",
@@ -25,7 +26,8 @@
       "network": [
         "onepacerr.com"
       ],
-      "sources": "search"
+      "sources": "search",
+      "catalog": "read"
     },
     "strings": {
       "en": "i18n/en.json"
@@ -151,6 +153,20 @@
             "mode": "pull",
             "refresh": "15m"
           }
+        }
+      ],
+      "pages": [
+        {
+          "key": "status",
+          "label": "$t:page_label",
+          "route": "/ether/view/status"
+        }
+      ],
+      "commands": [
+        {
+          "key": "refresh",
+          "label": "$t:command_refresh",
+          "action": "refresh"
         }
       ]
     }

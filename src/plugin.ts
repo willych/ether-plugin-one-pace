@@ -25,7 +25,7 @@ import BUNDLED_POSTERS from "../data/posters.json" with { type: "json" };
 declare const ether: any;
 
 type BundledFiles = { at?: string; files: Record<string, string[][]> };
-type BundledPosters = { at?: string; posters: Partial<Record<string, Array<{ name: string; sha?: string }>>> };
+type BundledPosters = { at?: string; posters: Partial<Record<string, Array<{ name: string; sha?: string; w?: number; h?: number }>>> };
 let bundledFiles = BUNDLED_FILES as unknown as BundledFiles;
 let bundledPosters = BUNDLED_POSTERS as unknown as BundledPosters;
 
@@ -87,93 +87,10 @@ const HOUR_MS = 60 * 60 * 1000;
 // The settings of the request being handled, for code that has no request.
 let currentSettings: Record<string, unknown> | undefined;
 
-// ---------- time zone ----------
-//
-// Plugins run with a UTC clock and no Intl, and Ether doesn't tell them the
-// server's time zone, so "Time zone" is a setting. Each zone has its standard
-// offset (minutes east of UTC) and its daylight saving rule.
-type DstRule = "none" | "us" | "eu" | "au" | "nz";
-type Zone = { offset: number; dst: DstRule };
-const ZONES: Record<string, Zone> = {
-  UTC: { offset: 0, dst: "none" },
-  "Pacific/Honolulu": { offset: -600, dst: "none" },
-  "America/Anchorage": { offset: -540, dst: "us" },
-  "America/Los_Angeles": { offset: -480, dst: "us" },
-  "America/Denver": { offset: -420, dst: "us" },
-  "America/Phoenix": { offset: -420, dst: "none" },
-  "America/Chicago": { offset: -360, dst: "us" },
-  "America/New_York": { offset: -300, dst: "us" },
-  "America/Halifax": { offset: -240, dst: "us" },
-  "America/Sao_Paulo": { offset: -180, dst: "none" },
-  "Europe/London": { offset: 0, dst: "eu" },
-  "Europe/Paris": { offset: 60, dst: "eu" },
-  "Europe/Athens": { offset: 120, dst: "eu" },
-  "Europe/Istanbul": { offset: 180, dst: "none" },
-  "Europe/Moscow": { offset: 180, dst: "none" },
-  "Africa/Lagos": { offset: 60, dst: "none" },
-  "Africa/Johannesburg": { offset: 120, dst: "none" },
-  "Asia/Dubai": { offset: 240, dst: "none" },
-  "Asia/Karachi": { offset: 300, dst: "none" },
-  "Asia/Kolkata": { offset: 330, dst: "none" },
-  "Asia/Dhaka": { offset: 360, dst: "none" },
-  "Asia/Bangkok": { offset: 420, dst: "none" },
-  "Asia/Singapore": { offset: 480, dst: "none" },
-  "Asia/Tokyo": { offset: 540, dst: "none" },
-  "Australia/Brisbane": { offset: 600, dst: "none" },
-  "Australia/Adelaide": { offset: 570, dst: "au" },
-  "Australia/Sydney": { offset: 600, dst: "au" },
-  "Pacific/Auckland": { offset: 720, dst: "nz" },
-};
-
-/** Day of the month of the n-th Sunday (n = -1: the last). */
-function sunday(year: number, month: number, n: number): number {
-  if (n > 0) {
-    const first = new Date(Date.UTC(year, month, 1)).getUTCDay();
-    return 1 + ((7 - first) % 7) + (n - 1) * 7;
-  }
-  const lastDay = new Date(Date.UTC(year, month + 1, 0));
-  return lastDay.getUTCDate() - lastDay.getUTCDay();
-}
-
-/** Whether daylight saving is in effect at UTC time t. */
-function inDst(zone: Zone, t: number): boolean {
-  const y = new Date(t).getUTCFullYear();
-  // A local (standard or daylight) wall-clock time on the n-th Sunday, in UTC.
-  const at = (month: number, n: number, hour: number, off: number) => Date.UTC(y, month, sunday(y, month, n), hour) - off * 60000;
-  const std = zone.offset;
-  switch (zone.dst) {
-    case "us": // 2nd Sunday of March 02:00 to 1st Sunday of November 02:00, local
-      return t >= at(2, 2, 2, std) && t < at(10, 1, 2, std + 60);
-    case "eu": // last Sunday of March to last Sunday of October, 01:00 UTC
-      return t >= at(2, -1, 1, 0) && t < at(9, -1, 1, 0);
-    case "au": // 1st Sunday of October 02:00 to 1st Sunday of April 03:00, local
-      return t >= at(9, 1, 2, std) || t < at(3, 1, 3, std + 60);
-    case "nz": // last Sunday of September 02:00 to 1st Sunday of April 03:00, local
-      return t >= at(8, -1, 2, std) || t < at(3, 1, 3, std + 60);
-    default:
-      return false;
-  }
-}
-
-function timeZone(): Zone {
-  return ZONES[text((currentSettings || {}).timeZone)] || ZONES.UTC;
-}
-
-/** The zone's offset from UTC at UTC time t, in ms. */
-function offsetAt(zone: Zone, t: number): number {
-  return (zone.offset + (inDst(zone, t) ? 60 : 0)) * 60000;
-}
-
-/** The UTC time of a wall-clock time in the zone (given as ms since the epoch, as if it were UTC). */
-function localToUtc(zone: Zone, local: number): number {
-  const guess = local - offsetAt(zone, local - zone.offset * 60000);
-  return local - offsetAt(zone, guess);
-}
-
 /**
  * When the catalogue (metadata from onepacerr.com) is fetched again: "Update
  * catalogue" every 12 hours, daily or weekly, at "Update time" (an hour in
- * "Time zone", or any time). Returns the earliest time after a fetch at `at`
+ * UTC, or any time; plugins run on a UTC clock). Returns the earliest time after a fetch at `at`
  * when the next one is due. With a set hour, the next fetch is the first slot
  * (that hour, and for 12 hours also 12 hours later) at least half a period on
  * (12 hours for weekly), so changing the hour never brings on two fetches
@@ -182,17 +99,19 @@ function localToUtc(zone: Zone, local: number): number {
 function nextCatalogueUpdate(at: number): number {
   const s = currentSettings || {};
   const mode = text(s.updateEvery);
+  // Hourly or faster, changes are found by asking OnePacerr (quickCheckEvery);
+  // the whole set is still read again once a week, in case that answer is wrong.
+  if (quickCheckEvery()) return at + 7 * DAY_MS;
   const every = mode === "weekly" ? 7 * DAY_MS : mode === "12h" ? 12 * HOUR_MS : DAY_MS;
   const h = text(s.updateHour);
   if (!/^\d{1,2}$/.test(h) || Number(h) > 23) return at + every;
   const hour = Number(h);
   const slots = mode === "12h" ? [hour % 12, (hour % 12) + 12] : [hour];
   const earliest = at + every - Math.min(12 * HOUR_MS, every / 2);
-  const zone = timeZone();
-  const day0 = Math.floor((earliest + offsetAt(zone, earliest)) / DAY_MS) * DAY_MS - DAY_MS;
+  const day0 = Math.floor(earliest / DAY_MS) * DAY_MS;
   for (let day = 0; day < 10; day++) {
     for (const slot of slots) {
-      const t = localToUtc(zone, day0 + day * DAY_MS + slot * HOUR_MS);
+      const t = day0 + day * DAY_MS + slot * HOUR_MS;
       if (t > earliest) return t;
     }
   }
@@ -607,10 +526,44 @@ function dropOldLists(): void {
   }
 }
 
-/** The stored show, fetched again from the API on the catalogue schedule. */
+// "Update catalogue" every 15 minutes, 30 minutes or hour:
+// Ether's 15-minute syncs ask OnePacerr for the time of its last change (GET
+// /metadata/update, a timestamp of a few bytes) at most this often, and read
+// the whole set again only when it changed. OnePacerr itself looks for new
+// releases every 15 minutes, so new episodes reach the library about as soon
+// as it has them. Every 12 hours, daily and weekly read the whole set on that
+// schedule instead.
+const QUICK_UPDATES: Record<string, number> = { "15m": 15 * 60 * 1000, "30m": 30 * 60 * 1000, "60m": 60 * 60 * 1000 };
+const DEFAULT_UPDATE_EVERY = "daily";
+// Syncs don't land exactly on the minute; a check this close to due goes ahead.
+const UPDATE_CHECK_SLACK_MS = 2 * 60 * 1000;
+
+/** How often to ask OnePacerr for its last change, or 0 when "Update catalogue" is 12 hours or longer. */
+function quickCheckEvery(): number {
+  const v = text((currentSettings || {}).updateEvery) || DEFAULT_UPDATE_EVERY;
+  return QUICK_UPDATES[v] || 0;
+}
+
+/** Whether OnePacerr changed since `stored` was fetched, asked at most every "Update catalogue". */
+function apiChanged(stored: StoredShow): boolean {
+  const every = quickCheckEvery();
+  if (!every) return false;
+  const last = kvGet<{ at: number; value: string }>("updatecheck");
+  if (last && Date.now() - last.at < every - UPDATE_CHECK_SLACK_MS) return false;
+  let res: HttpResult;
+  try {
+    res = httpGet(`${API}/metadata/update`, "text/plain");
+  } catch {
+    return false; // refused or cut off: the next sync asks again
+  }
+  const value = res.status >= 200 && res.status < 300 ? text(res.body).replace(/^"|"$/g, "") : "";
+  kvPut("updatecheck", { at: Date.now(), value: value || last?.value || "" });
+  return !!value && value !== stored.lastUpdate;
+}
+
 function loadShow(): StoredShow {
   const stored = kvGet<StoredShow>("show");
-  if (stored && catalogueFresh(stored.checkedAt)) return stored;
+  if (stored && catalogueFresh(stored.checkedAt) && !apiChanged(stored)) return stored;
   try {
     return refresh(stored);
   } catch (e) {
@@ -652,7 +605,41 @@ function withEtag(item: Record<string, any>): Record<string, any> {
   return item;
 }
 
-function showItem(show: StoredShow, posters: PosterMap | undefined): Record<string, any> {
+/**
+ * "Placeholder episodes": episodes One Pace hasn't released a file for (most
+ * Specials, and episodes listed ahead of release), shown as unavailable, and
+ * fan-made stand-in cuts like "[ONI]" and "[SHAVED]", shown playable; or all
+ * left out (the default). Arcs left with no episodes are left out too.
+ */
+function showPlaceholders(req: Req): boolean {
+  return text(settings(req).placeholders) === "show";
+}
+
+// Stand-in cuts: OnePacerr lists fan-made episodes for parts of an arc One
+// Pace hasn't edited yet, titled with a tag like "[ONI]" (Wano) or "[SHAVED]"
+// (Egghead) and covering no anime episodes of their own. They have files, but
+// they're placeholders for One Pace's own episodes.
+const STAND_IN_TITLE = /^\s*\[[^\]]+\]/;
+export const isStandIn = (e: { title: string; animeEpisodes: string }) =>
+  STAND_IN_TITLE.test(e.title || "") && !animeEpisodeNumbers(e.animeEpisodes).length;
+
+/** Whether an episode is One Pace's own released episode, not a placeholder. */
+const released = (e: StoredEpisode) => e.files.length > 0 && !isStandIn(e);
+
+/** The episodes of an arc the library lists. */
+function listedEpisodes(req: Req, arc: number): StoredEpisode[] {
+  const episodes = loadEpisodes(arc);
+  return showPlaceholders(req) ? episodes : episodes.filter(released);
+}
+
+/** The arcs the library lists, with how many episodes each lists. */
+function listedArcs(req: Req, show: StoredShow): Array<{ arc: StoredArc; count: number }> {
+  return show.arcs
+    .map((a) => ({ arc: a, count: showPlaceholders(req) ? a.episodeCount : listedEpisodes(req, a.arc).length }))
+    .filter((x) => x.count > 0);
+}
+
+function showItem(show: StoredShow, arcs: Array<{ arc: StoredArc; count: number }>, posters: PosterMap | undefined): Record<string, any> {
   const dates = show.arcs.map((a) => a.released).filter((d): d is number => d !== undefined);
   const first = dates.length ? Math.min(...dates) : undefined;
   const item: Record<string, any> = {
@@ -662,8 +649,8 @@ function showItem(show: StoredShow, posters: PosterMap | undefined): Record<stri
     sortTitle: "One Pace",
     summary: show.summary,
     playable: false,
-    childCount: show.arcs.length,
-    leafCount: show.arcs.reduce((n, a) => n + a.episodeCount, 0),
+    childCount: arcs.length,
+    leafCount: arcs.reduce((n, x) => n + x.count, 0),
     fields: { genres: show.genres, contentRating: show.contentRating },
   };
   if (first !== undefined) {
@@ -674,7 +661,7 @@ function showItem(show: StoredShow, posters: PosterMap | undefined): Record<stri
   return withEtag(item);
 }
 
-function arcItem(a: StoredArc, posters: PosterMap | undefined): Record<string, any> {
+function arcItem(a: StoredArc, count: number, posters: PosterMap | undefined): Record<string, any> {
   const fields: Record<string, unknown> = {};
   if (a.saga) fields.saga = a.saga;
   if (a.status) fields.status = a.status;
@@ -691,8 +678,8 @@ function arcItem(a: StoredArc, posters: PosterMap | undefined): Record<string, a
     title: a.title,
     summary: a.summary,
     playable: false,
-    childCount: a.episodeCount,
-    leafCount: a.episodeCount,
+    childCount: count,
+    leafCount: count,
     fields,
   };
   if (a.released !== undefined) {
@@ -704,19 +691,274 @@ function arcItem(a: StoredArc, posters: PosterMap | undefined): Record<string, a
   return withEtag(item);
 }
 
-// Episodes have no images of their own: OnePacerr has none, and onepace.net's
-// episode stills have no API. Ether only draws its generated artwork for
-// movies and shows, so each episode gets a 16:9 image cut from the top of its
-// arc's poster (the artwork panel, above the title), by the same wsrv.nl
-// image cache as the posters.
 const RESOLVE_TTL_SEC = 15 * 60;
 
-const STILL_CROP = "&w=1280&h=720&fit=cover&a=top&output=jpg&q=85";
+// The arc poster crop: a 16:9 piece of the poster's artwork, cut by the same
+// wsrv.nl image cache as the posters. Each set lays its posters out
+// differently, so each has its own crop, as fractions of the poster: the left
+// edge and top of the piece, and its width. They sit inside the artwork, clear
+// of each set's border, frame and title. wsrv.nl crops in the poster's own
+// pixels (&precrop), so the shipped poster list carries each file's size.
+const POSTER_CROPS: Record<PosterSet, { x: number; y: number; w: number }> = {
+  // Artwork in a frame on parchment, title below.
+  piratezekk: { x: 0.07, y: 0.08, w: 0.86 },
+  // Full-bleed artwork, logo and title at the bottom.
+  mizzoufan523: { x: 0.05, y: 0.28, w: 0.9 },
+  // A framed panel between the logo and the title, on a sky background.
+  official: { x: 0.12, y: 0.33, w: 0.76 },
+};
+// Most posters' size, for a file the list has no size for.
+const POSTER_SIZE: Record<PosterSet, [number, number]> = { piratezekk: [1000, 1500], mizzoufan523: [1000, 1500], official: [1067, 1600] };
 
-/** An episode's image: its arc's poster, or the show's, cropped to 16:9. */
+/** The arc poster crop of one poster link. */
+export function posterCrop(url: string): string {
+  const m = /\/posters\/([^/]+)\/([^&]+)&/.exec(url);
+  const set = (m && (POSTER_SETS as readonly string[]).includes(m[1]) ? m[1] : "official") as PosterSet;
+  let name = "";
+  try {
+    name = m ? decodeURIComponent(m[2]) : "";
+  } catch {
+    name = "";
+  }
+  const f = (bundledPosters?.posters?.[set] || []).find((x) => x.name === name);
+  const [width, height] = f?.w && f?.h ? [f.w, f.h] : POSTER_SIZE[set];
+  const c = POSTER_CROPS[set];
+  const cw = Math.round(width * c.w);
+  const ch = Math.round((cw * 9) / 16);
+  const cx = Math.round(width * c.x);
+  const cy = Math.max(0, Math.min(Math.round(height * c.y), height - ch));
+  return `${url}&cx=${cx}&cy=${cy}&cw=${cw}&ch=${ch}&precrop&w=1280&h=720&fit=cover&output=jpg&q=85`;
+}
+
+/** An episode's arc poster image: its arc's poster, or the show's, cropped to 16:9. */
 function episodeStill(posters: PosterMap | undefined, arc: number): string | undefined {
   if (!posters) return undefined;
-  return (posters.arcs[String(arc)] || posters.show || fallbackShowPoster()) + STILL_CROP;
+  return posterCrop(posters.arcs[String(arc)] || posters.show || fallbackShowPoster());
+}
+
+// TMDB's image CDN; Ether downloads these links with its own image service.
+const TMDB_STILL = (path: string) => `https://image.tmdb.org/t/p/w780${path}`;
+
+/**
+ * The first One Piece anime episode a One Pace episode covers, from the API's
+ * "animeEpisodes" ("31-32", "2, 19", "Ep.5", "Episode of East Blue, 312
+ * (Intro)"), or undefined when it lists none.
+ */
+export function firstAnimeEpisode(animeEpisodes: string): number | undefined {
+  return animeEpisodeNumbers(animeEpisodes)[0];
+}
+
+// A still is looked for in at most this many of the anime episodes one covers.
+const MAX_STILL_CANDIDATES = 8;
+
+/**
+ * The anime episodes an episode covers, in order: "1028,1031-1032" is 1028,
+ * 1031 and 1032. Ranges are cut short after a few episodes.
+ */
+export function animeEpisodeNumbers(animeEpisodes: string): number[] {
+  const out: number[] = [];
+  for (const m of (animeEpisodes || "").matchAll(/(\d+)(?:\s*-\s*(\d+))?/g)) {
+    const from = Number(m[1]);
+    const to = m[2] ? Number(m[2]) : from;
+    for (let n = from; n <= Math.min(to, from + MAX_STILL_CANDIDATES); n++) {
+      if (!out.includes(n)) out.push(n);
+      if (out.length >= MAX_STILL_CANDIDATES) return out;
+    }
+  }
+  return out;
+}
+
+// ---------- anime stills from Ether's catalogue ----------
+//
+// Ether's catalogue holds One Piece (TMDB 37854) with every anime episode,
+// numbered across the whole show as the anime is: season 1 is 1-61, season 2
+// starts at 62. An episode's still is its catalogue poster, which a plugin
+// reads with catalog.get (permission "catalog": "read"), fetched with Ether's
+// own TMDB access. Ether answers plugins only from what its catalogue has
+// stored, and loads a show's seasons in the background the first time they're
+// asked for, so lookups wait until One Piece's first season is stored. The
+// plugin looks up each anime episode it needs once and keeps the answer in KV;
+// lookups that find nothing are tried again a day later, and a refused
+// catalogue (TMDB turned off, permission not granted) is left alone for a day.
+const ONE_PIECE_TMDB = 37854;
+// An Ether catalogue episode key: kind 4, then show*10^7 + season*10^4 + episode.
+const catalogueEpisodeKey = (season: number, episode: number) =>
+  String(4 * 1e15 + ONE_PIECE_TMDB * 1e7 + season * 1e4 + episode);
+// An Ether catalogue season key: kind 3, then show*10^4 + season.
+const catalogueSeasonKey = (season: number) => String(3 * 1e15 + ONE_PIECE_TMDB * 1e4 + season);
+const STILL_RETRY_MS = DAY_MS;
+// Time one request may spend on lookups; the rest come at the next sync.
+const STILL_LOOKUP_BUDGET_MS = 1500;
+// Seasons a lookup may walk through before giving up.
+const STILL_MAX_SEASON = 60;
+
+type StillsStore = {
+  // anime episode -> [season, TMDB still path ("" when the episode has none)]
+  found: Record<string, [number, string]>;
+  // anime episode -> when a lookup last found nothing
+  missing: Record<string, number>;
+  // until when the catalogue is left alone after refusing
+  offUntil?: number;
+};
+
+const STILLS_KEY = "animestills";
+let stillsDeadline = 0;
+
+function loadStills(): StillsStore {
+  const st = kvGet<StillsStore>(STILLS_KEY);
+  return { found: st?.found || {}, missing: st?.missing || {}, offUntil: st?.offUntil };
+}
+
+/** A catalogue call Ether refused outright (TMDB turned off, permission not granted). */
+class CatalogueRefused extends Error {}
+
+/** catalog.get, with "no such title" as undefined and refusals as CatalogueRefused. */
+function catalogueGet(key: string): Record<string, unknown> | undefined {
+  try {
+    const title = ether.catalog.get(key);
+    return title && typeof title === "object" ? (title as Record<string, unknown>) : undefined;
+  } catch (e) {
+    const msg = String((e as Error)?.message || e);
+    if (/permission|denied|unavailable|disabled|not configured/i.test(msg)) throw new CatalogueRefused(msg);
+    return undefined;
+  }
+}
+
+/**
+ * Looks up the stills of these anime episodes that aren't known yet, in
+ * episode order, within this request's time budget. Seasons hold contiguous
+ * episode ranges, so each lookup starts from the season of the nearest
+ * known lower episode and moves forward a season at a time.
+ */
+function lookUpStills(numbers: number[]): void {
+  const st = loadStills();
+  const now = Date.now();
+  if (st.offUntil && now < st.offUntil) return;
+  const todo = [...new Set(numbers)]
+    .filter((n) => !st.found[String(n)]?.[1] && !(now - (st.missing[String(n)] || 0) < STILL_RETRY_MS))
+    .sort((a, b) => a - b);
+  if (!todo.length) return;
+  const known = Object.entries(st.found)
+    .map(([n, [season]]) => [Number(n), season] as [number, number])
+    .sort((a, b) => a[0] - b[0]);
+  // Whether the catalogue has a season, asked at most once per request.
+  const seasons = new Map<number, boolean>();
+  const seasonExists = (season: number) => {
+    if (!seasons.has(season)) seasons.set(season, !!catalogueGet(catalogueSeasonKey(season)));
+    return seasons.get(season) as boolean;
+  };
+  let changed = false;
+  try {
+    // Until Ether has stored One Piece (this asks it to load), nothing is a miss.
+    if (!seasonExists(1)) return;
+    for (const n of todo) {
+      if (Date.now() > stillsDeadline) break;
+      const below = known.filter(([k]) => k <= n).pop();
+      let hit: [number, string] | undefined;
+      // Move forward a season at a time until the episode turns up or the
+      // catalogue has no next season.
+      for (let season = below ? below[1] : 1; season <= STILL_MAX_SEASON && !hit; season++) {
+        const title = catalogueGet(catalogueEpisodeKey(season, n));
+        if (title) {
+          const path = text(title.posterPath);
+          hit = [season, /^\/[\w.-]+\.(jpe?g|png|webp)$/i.test(path) ? path : ""];
+        } else if (!seasonExists(season + 1)) {
+          break;
+        }
+      }
+      if (hit) {
+        st.found[String(n)] = hit;
+        // An episode the catalogue has without a still yet (TMDB adds them
+        // later) is asked about again, like one it doesn't have.
+        if (hit[1]) delete st.missing[String(n)];
+        else st.missing[String(n)] = Date.now();
+        known.push([n, hit[0]]);
+        known.sort((a, b) => a[0] - b[0]);
+      } else {
+        st.missing[String(n)] = Date.now();
+      }
+      changed = true;
+    }
+  } catch (e) {
+    if (!(e instanceof CatalogueRefused)) throw e;
+    st.offUntil = Date.now() + DAY_MS;
+    changed = true;
+    ether.log("One Pace: Ether's catalogue refused episode lookups, trying again tomorrow: " + e.message);
+  }
+  if (changed) kvPut(STILLS_KEY, st);
+}
+
+/** The TMDB still of the first anime episode the episode covers that has one in Ether's catalogue. */
+function animeStill(e: StoredEpisode, st: StillsStore): string | undefined {
+  for (const n of animeEpisodeNumbers(e.animeEpisodes)) {
+    const path = st.found[String(n)]?.[1];
+    if (path) return TMDB_STILL(path);
+  }
+  return undefined;
+}
+
+/**
+ * The anime episodes to look up for these episodes: for each one without a
+ * still yet, the first episode it covers that hasn't been asked about lately.
+ */
+function stillsToLookUp(episodes: StoredEpisode[]): number[] {
+  const st = loadStills();
+  const now = Date.now();
+  const out: number[] = [];
+  for (const e of episodes) {
+    if (animeStill(e, st)) continue;
+    const next = animeEpisodeNumbers(e.animeEpisodes).find(
+      (n) => !st.found[String(n)]?.[1] && !(now - (st.missing[String(n)] || 0) < STILL_RETRY_MS),
+    );
+    if (next !== undefined) out.push(next);
+  }
+  return out;
+}
+
+// "Episode images" is an order of preference: the first image that exists wins.
+type EpisodeImageSource = "still" | "poster";
+const EPISODE_IMAGE_ORDERS: Record<string, EpisodeImageSource[]> = {
+  still_poster: ["still", "poster"],
+  poster_still: ["poster", "still"],
+  still: ["still"],
+  poster: ["poster"],
+  none: [],
+  // 1.0.1 development builds
+  anime: ["still", "poster"],
+};
+
+function episodeImageOrder(req: Req): EpisodeImageSource[] {
+  return EPISODE_IMAGE_ORDERS[text(settings(req).episodeImages)] || EPISODE_IMAGE_ORDERS.still_poster;
+}
+
+function episodeImage(order: EpisodeImageSource[], posters: PosterMap | undefined, arc: number, e: StoredEpisode, st?: StillsStore): string | undefined {
+  for (const source of order) {
+    const url = source === "still" ? (st ? animeStill(e, st) : undefined) : episodeStill(posters, arc);
+    if (url) return url;
+  }
+  return undefined;
+}
+
+/** The episode images of one arc: anime stills are looked up first when they could be used. */
+function arcEpisodeItems(req: Req, arc: number, episodes: StoredEpisode[]): Record<string, any>[] {
+  const posters = postersFor(req);
+  const order = episodeImageOrder(req);
+  // A still is needed unless an arc poster always comes first.
+  const stillUsed = order.includes("still") && !(order[0] === "poster" && posters);
+  let st: StillsStore | undefined;
+  if (stillUsed) {
+    // An episode whose first anime episode has no still moves on to the next
+    // one it covers, as far as this request's time allows.
+    for (let round = 0; round < MAX_STILL_CANDIDATES && Date.now() <= stillsDeadline; round++) {
+      const todo = stillsToLookUp(episodes);
+      if (!todo.length) break;
+      const before = JSON.stringify(loadStills());
+      lookUpStills(todo);
+      if (JSON.stringify(loadStills()) === before) break;
+    }
+    st = loadStills();
+  }
+  return episodes.map((e) => episodeItem(arc, e, episodeImage(order, posters, arc, e, st)));
 }
 
 function episodeItem(arc: number, e: StoredEpisode, still?: string): Record<string, any> {
@@ -757,17 +999,17 @@ function postersFor(req: Req): PosterMap | undefined {
 /** All direct children of parentId ("" is the root), in index order. */
 function childrenOf(req: Req, parentId: string): Record<string, any>[] {
   if (!parentId) {
-    return [showItem(loadShow(), postersFor(req))];
+    const show = loadShow();
+    return [showItem(show, listedArcs(req, show), postersFor(req))];
   }
   if (parentId === SHOW_ID) {
     const posters = postersFor(req);
-    return loadShow().arcs.map((a) => arcItem(a, posters));
+    return listedArcs(req, loadShow()).map((x) => arcItem(x.arc, x.count, posters));
   }
   const m = /^arc-(\d+)$/.exec(parentId);
   if (m) {
     const arc = Number(m[1]);
-    const still = episodeStill(postersFor(req), arc);
-    return loadEpisodes(arc).map((e) => episodeItem(arc, e, still));
+    return arcEpisodeItems(req, arc, listedEpisodes(req, arc));
   }
   return [];
 }
@@ -783,8 +1025,8 @@ function detail(req: Req, id: string): Record<string, any> | undefined {
   if (m) {
     const arc = Number(m[1]);
     const ep = Number(m[2]);
-    const e = loadEpisodes(arc).find((x) => x.episode === ep);
-    return e ? episodeItem(arc, e, episodeStill(postersFor(req), arc)) : undefined;
+    const e = listedEpisodes(req, arc).find((x) => x.episode === ep);
+    return e ? arcEpisodeItems(req, arc, [e])[0] : undefined;
   }
   return undefined;
 }
@@ -810,11 +1052,74 @@ function browse(req: Req, body: any): Res {
   // A level-only walk ("all arcs", "all episodes") flattens the tree.
   if (!parentId && level === "arc") return page(childrenOf(req, SHOW_ID), body);
   if (!parentId && level === "episode") {
-    const all = loadShow().arcs.flatMap((a) => childrenOf(req, arcId(a.arc)));
+    const all = listedArcs(req, loadShow()).flatMap((x) => childrenOf(req, arcId(x.arc.arc)));
     return page(all, body);
   }
   if (level && level !== levelFor(parentId)) return page([], body);
   return page(childrenOf(req, parentId), body);
+}
+
+// ---------- change feed ----------
+//
+// Ether's scheduled syncs ask /changes for what changed since a cursor, so a
+// sync with nothing new is one call instead of a walk of every arc. The
+// plugin keeps a snapshot of every item's etag under a token (a hash of the
+// snapshot); a cursor names the snapshot Ether has. Each call builds the
+// items as they are now (which also runs the OnePacerr update check and the
+// anime still lookups), and answers with the items whose etag differs from
+// the cursor's snapshot and the ids that are gone, in pages of Ether's limit.
+// A cursor whose snapshot is gone gets every item once, and a fresh cursor.
+const SNAPSHOTS_KEY = "snapshots";
+const MAX_SNAPSHOTS = 10;
+const snapshotKey = (token: string) => `snap:${token}`;
+
+/** Every item of the library, parents first. */
+function allItems(req: Req): Record<string, any>[] {
+  const show = childrenOf(req, "");
+  const arcs = childrenOf(req, SHOW_ID);
+  return [...show, ...arcs, ...arcs.flatMap((a) => childrenOf(req, a.id))];
+}
+
+/** Keeps a snapshot and drops the oldest past MAX_SNAPSHOTS. */
+function keepSnapshot(token: string, etags: Record<string, string>): void {
+  const tokens = (kvGet<string[]>(SNAPSHOTS_KEY) || []).filter((t) => t !== token);
+  tokens.push(token);
+  if (!kvGet(snapshotKey(token))) kvPut(snapshotKey(token), etags);
+  while (tokens.length > MAX_SNAPSHOTS) {
+    const old = tokens.shift() as string;
+    try {
+      ether.kv.delete(snapshotKey(old));
+    } catch {
+      /* already gone */
+    }
+  }
+  kvPut(SNAPSHOTS_KEY, tokens);
+}
+
+function changes(req: Req, body: any): Res {
+  const limit = Math.max(1, Math.min(500, Number(body.limit) || 500));
+  const items = allItems(req);
+  const etags: Record<string, string> = {};
+  for (const it of items) etags[it.id] = it.etag;
+  const token = etagOf(etags);
+  keepSnapshot(token, etags);
+  const cursor = text(body.cursor);
+  // The first call after a walk: where Ether starts from.
+  if (!cursor) return ok({ upserts: [], deletes: [], nextCursor: `v1.${token}`, complete: true });
+  // v1.<base>, or v1.<base>.<offset>.<target> part way through a long answer.
+  const m = /^v1\.([0-9a-f]+)(?:\.(\d+)\.([0-9a-f]+))?$/.exec(cursor);
+  const base = m ? m[1] : "";
+  const offset = m && m[3] === token ? Number(m[2]) : 0;
+  const before = base ? kvGet<Record<string, string>>(snapshotKey(base)) : undefined;
+  const changed = items.filter((it) => before?.[it.id] !== it.etag);
+  const deletes = before && offset === 0 ? Object.keys(before).filter((id) => !(id in etags)) : [];
+  const more = offset + limit < changed.length;
+  return ok({
+    upserts: changed.slice(offset, offset + limit),
+    deletes,
+    nextCursor: more ? `v1.${base || token}.${offset + limit}.${token}` : `v1.${token}`,
+    complete: !more,
+  });
 }
 
 // ---------- playback ----------
@@ -825,12 +1130,14 @@ type ReleaseFile = { index: number; path: string; size?: number };
  * Finds an episode's file inside a bundle torrent with Ether's release_files
  * query, by the CRC32 in its name. File lists are kept in KV per torrent.
  */
-function findInRelease(f: StoredFile): { file?: string; fileIndex?: number } | undefined {
+function findInRelease(f: StoredFile, allowLookup: boolean): { file?: string; fileIndex?: number } | undefined {
   const key = `release:${f.infoHash}`;
   let files = kvGet<ReleaseFile[]>(key);
   // A torrent's file list never changes: kept for good once known, and
-  // asked for at most once a day until then.
+  // asked for at most once a day until then. A saved list is used even when
+  // this play may not spend time asking.
   if (!files) {
+    if (!allowLookup) return undefined;
     if (!dailyGate(key, true)) return undefined;
     try {
       const candidates = ether.sources.resolve({ kind: "release_files", infoHash: f.infoHash, magnet: f.magnet });
@@ -855,7 +1162,7 @@ function sourceFor(f: StoredFile, allowLookup: boolean): Record<string, any> | u
     if (f.file) {
       release.file = f.file;
     } else {
-      const found = allowLookup ? findInRelease(f) : undefined;
+      const found = findInRelease(f, allowLookup);
       if (!found) return undefined;
       if (found.file) release.file = found.file;
       else release.fileIndex = found.fileIndex;
@@ -895,8 +1202,13 @@ type UsenetCache = { at: number; nzbs: FoundNzb[]; error?: string };
 
 // A search that has not produced a cache entry after this long is given up
 // on for this play, so a slow, stuck or refused job never blocks torrents.
+// Ether stops retrying a pending play after 25 s, so "Usenet only" answers
+// within that too, saying the search is still running; the search goes on and
+// the next play uses what it found.
 const USENET_WAIT_MS = 18 * 1000;
-const USENET_ONLY_WAIT_MS = 3 * 60 * 1000;
+const USENET_ONLY_WAIT_MS = 20 * 1000;
+// A search with no result after this long has stopped; it runs again the next day.
+const USENET_GIVE_UP_MS = 10 * 60 * 1000;
 // release_files fetches the NZB through its indexer, which counts against
 // the indexer's API limit; only this many bundles are opened per arc.
 const MAX_NZB_LISTINGS = 4;
@@ -1082,18 +1394,27 @@ function searchIndexers(query: string, widen: boolean): Record<string, any>[] {
     return (Array.isArray(r) ? r : r?.candidates || []) as Record<string, any>[];
   };
   let found: Record<string, any>[] = [];
+  let error: unknown;
+  let answered = false;
   try {
     found = run("tv");
+    answered = true;
   } catch (e) {
+    error = e;
     ether.log(`One Pace: Usenet search "${query}" in TV failed: ` + String((e as Error).message || e));
   }
   if (widen && !found.some((c) => nzbRefOf(c))) {
     try {
       found = found.concat(run());
+      answered = true;
     } catch (e) {
+      error = e;
       ether.log(`One Pace: Usenet search "${query}" failed: ` + String((e as Error).message || e));
     }
   }
+  // Every search failed (no indexers, all of them down): the arc's search
+  // records the error, so "Usenet only" can say what went wrong.
+  if (!answered && error) throw error;
   return found.filter((c) => nzbRefOf(c));
 }
 
@@ -1238,7 +1559,8 @@ function resolve(req: Req, body: any): Res {
   }
   if (!files.length) return fail(404, "no_release", "One Pace has not released a file for this episode yet.");
 
-  const preferred = text(settings(req).version) === "extended" ? "extended" : "standard";
+  // The extended cut unless "Preferred version" says standard.
+  const preferred = text(settings(req).version) === "standard" ? "standard" : "extended";
   const order = (v: Variant) => (v === preferred ? 0 : v === "standard" ? 1 : 2);
   const sorted = files.slice().sort((a, b) => order(a.variant) - order(b.variant));
   const wanted = text(body.source);
@@ -1260,6 +1582,11 @@ function resolve(req: Req, body: any): Res {
       }
       if (Date.now() - asked < wait) return ok({ pending: true, retryInMs: 3000, job: "/ether/job/usenet" });
       // The search is taking too long: go on without it this time.
+      if (mode === "usenet" && !kvGet<UsenetCache>(usenetKey(arc))) {
+        return Date.now() - asked < USENET_GIVE_UP_MS
+          ? fail(503, "usenet_searching", "Your indexers are still being searched for this arc. Try again in a minute.")
+          : fail(502, "usenet_search_failed", "The Usenet search for this arc didn't finish. It runs again tomorrow; torrents are turned off in this plugin's settings.");
+      }
     }
     usenet = usenetSourcesFor(arc, sorted, episodeOf(item));
   }
@@ -1285,6 +1612,10 @@ function resolve(req: Req, body: any): Res {
   if (wanted) sources = sources.filter((s) => s.id === wanted);
   if (!sources.length) {
     if (mode === "usenet") {
+      const error = arc === undefined ? undefined : kvGet<UsenetCache>(usenetKey(arc))?.error;
+      if (error) {
+        return fail(502, "usenet_search_failed", `The Usenet search failed: ${error}. It runs again tomorrow; torrents are turned off in this plugin's settings.`);
+      }
       return fail(404, "no_usenet_release", "Your indexers have no Usenet release of this episode. Torrents are turned off in this plugin's settings.");
     }
     return fail(
@@ -1299,12 +1630,101 @@ function resolve(req: Req, body: any): Res {
   return ok({ sources, ttlSec: RESOLVE_TTL_SEC });
 }
 
+// ---------- console page and refresh ----------
+
+/**
+ * "Refresh catalogue now": reads OnePacerr's episode data again at once,
+ * whatever the schedule or an earlier failure says, and lets anime stills
+ * that found nothing be looked up again. Ether shows the changes at its
+ * next library sync.
+ */
+function refreshAction(): Res {
+  const stored = kvGet<StoredShow>("show");
+  // Forget a failed attempt, so the request goes out now.
+  try {
+    ether.kv.delete(GATE_PREFIX + etagOf(`${API}/metadata`));
+  } catch {
+    /* nothing recorded */
+  }
+  kvPut("updatecheck", { at: 0, value: "" });
+  const st = loadStills();
+  kvPut(STILLS_KEY, { found: st.found, missing: {} });
+  try {
+    const show = refresh(stored);
+    const episodes = show.arcs.reduce((n, a) => n + a.episodeCount, 0);
+    return ok({
+      toast: `One Pace catalogue refreshed: ${show.arcs.length} arcs, ${episodes} episodes. The library updates at Ether's next sync, or now with Sync on the library.`,
+      refresh: true,
+    });
+  } catch (e) {
+    return ok({ toast: { kind: "error", text: "Couldn't refresh the One Pace catalogue: " + String((e as Error)?.message || e) } });
+  }
+}
+
+const formatTime = (ms?: number) => (ms ? new Date(ms).toISOString().replace("T", " ").replace(/:\d\d\.\d+Z$/, " UTC") : "Never");
+
+/** The plugin's console page: what the catalogue holds, and the refresh button. */
+function statusView(req: Req): Res {
+  const show = kvGet<StoredShow>("show");
+  const episodes = show ? show.arcs.reduce((n, a) => n + a.episodeCount, 0) : 0;
+  const st = loadStills();
+  const lastChange = show?.lastUpdate ? Date.parse(show.lastUpdate) : NaN;
+  const every = text(settings(req).updateEvery) || DEFAULT_UPDATE_EVERY;
+  const schedule: Record<string, string> = {
+    "15m": "Every 15 minutes",
+    "30m": "Every 30 minutes",
+    "60m": "Every hour",
+    "12h": "Every 12 hours",
+    daily: "Daily",
+    weekly: "Weekly",
+  };
+  return ok({
+    title: "One Pace",
+    spec: {
+      specVersion: 1,
+      layout: "detail",
+      header: [{ kind: "page-header", title: { $: "title" }, description: { $: "subtitle" } }],
+      body: [
+        {
+          kind: "grid",
+          blocks: [
+            { kind: "stat-tile", iconKey: "film", accent: "primary", label: "$t:status_arcs", value: { $: "arcs" } },
+            { kind: "stat-tile", iconKey: "list", accent: "primary", label: "$t:status_episodes", value: { $: "episodes" } },
+            { kind: "stat-tile", iconKey: "image", accent: "primary", label: "$t:status_stills", value: { $: "stills" } },
+          ],
+        },
+        {
+          kind: "panel",
+          title: "$t:status_catalogue",
+          blocks: [
+            { kind: "text", content: { $: "fetched" } },
+            { kind: "text", content: { $: "changed" } },
+            { kind: "text", content: { $: "schedule" } },
+            { kind: "widget", widget: "ether.actionButton", props: { label: "$t:status_refresh", action: "refresh" } },
+          ],
+        },
+      ],
+    },
+    data: {
+      title: "One Pace",
+      subtitle: "Every arc and episode from the OnePacerr API.",
+      arcs: String(show?.arcs.length || 0),
+      episodes: String(episodes),
+      stills: String(Object.values(st.found).filter(([, path]) => path).length),
+      fetched: "Last read from OnePacerr: " + formatTime(show?.checkedAt),
+      changed: "OnePacerr's last change: " + formatTime(Number.isFinite(lastChange) ? lastChange : undefined),
+      schedule: "Update catalogue: " + (schedule[every] || every),
+    },
+  });
+}
+
 // ---------- routes ----------
 
 export function handle(req: Req): Res {
   const path = req.path || "";
   const body = bodyOf(req);
   currentSettings = settings(req);
+  stillsDeadline = Date.now() + STILL_LOOKUP_BUDGET_MS;
   try {
     if (path === "/ether/configure") return ok({ errors: {} });
     if (path === "/ether/health") return ok({ status: "ok" });
@@ -1314,13 +1734,15 @@ export function handle(req: Req): Res {
       return ok({ ok: true, message: `OnePacerr connected: ${show.arcs.length} arcs, ${episodes} episodes.` });
     }
     if (path === "/ether/job/usenet") return usenetJob(body);
+    if (path === "/ether/action/refresh") return refreshAction();
+    if (path === "/ether/view/status") return statusView(req);
 
     const base = `/ether/v1/kinds/${KIND}/`;
     if (!path.startsWith(base)) return fail(404, "not_found", "Route not found.");
     const route = path.slice(base.length);
 
     if (route === "browse") return browse(req, body);
-    if (route === "changes") return fail(404, "not_found", "No change feed; Ether re-walks the catalogue.");
+    if (route === "changes") return changes(req, body);
     if (route.startsWith("items/")) {
       const item = detail(req, decodeURIComponent(route.slice("items/".length)));
       return item ? ok(item) : fail(404, "not_found", "Item not found.");
