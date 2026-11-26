@@ -1,0 +1,447 @@
+{
+ "at": "2026-11-26T09:26:40.126Z",
+ "posters": {
+  "official": [
+   {
+    "name": "poster.png",
+    "sha": "afb25cc234ca76e80a06d442ad4d0645fa257acb"
+   },
+   {
+    "name": "Season01.png",
+    "sha": "6e5b77ba3b704893b211d6ae9bd98a5a7db9a130"
+   },
+   {
+    "name": "Season02.png",
+    "sha": "d5ba16cf8b4fcb4afe99137518d11aaa582b8964"
+   },
+   {
+    "name": "Season03.png",
+    "sha": "e3bcadbe1a80263660f5c4e173a336e7c666fe5e"
+   },
+   {
+    "name": "Season04.png",
+    "sha": "a810a463e092bcae5a007b53ecac5b33a48ac561"
+   },
+   {
+    "name": "Season05.png",
+    "sha": "025d0a1f6bb376a2dd49e0076e0281c55e0e8ee2"
+   },
+   {
+    "name": "Season06.png",
+    "sha": "7de69d075c148fbea542c20ddd3aa6d2d42a406e"
+   },
+   {
+    "name": "Season08.png",
+    "sha": "7ea20fbbbba6934a3c73b47390ab2306a6a97d82"
+   },
+   {
+    "name": "Season09.png",
+    "sha": "0b5897a16d121be0f9d87a6f9fba7048f95e74a2"
+   },
+   {
+    "name": "Season10.png",
+    "sha": "d582c5c23287ca0267565e92fc5bea3d056db149"
+   },
+   {
+    "name": "Season12.png",
+    "sha": "7a084d6ad593643b2f04a74ea5c33b8c337e02d3"
+   },
+   {
+    "name": "Season13.png",
+    "sha": "e2e1cf53ee5fb6dfc055d6a0615b9b960901a340"
+   },
+   {
+    "name": "Season14.png",
+    "sha": "8036b0ce0317b423e331f6739bf84e80454fb9ac"
+   },
+   {
+    "name": "Season15.png",
+    "sha": "6a45cb527bca5389150df7b365f620cc3c23c481"
+   },
+   {
+    "name": "Season16.png",
+    "sha": "1e23c1f45733bb8ed5a7d5cd084a22504a4537fe"
+   },
+   {
+    "name": "Season17.png",
+    "sha": "d99d4926b9e003f8e0647306200e77b60ced9481"
+   },
+   {
+    "name": "Season18.png",
+    "sha": "eea3a6b4ed3ac02da6bff44adf5a88d1eda7a9e4"
+   },
+   {
+    "name": "Season19.png",
+    "sha": "b0a4bbb3c366fe040c90fd2c330aee7002d25034"
+   },
+   {
+    "name": "Season20.png",
+    "sha": "56e29815af0e347a7630cd432987f1e6844f9347"
+   },
+   {
+    "name": "Season21.png",
+    "sha": "2a2fc7dbfdb4ff44085f1f1fbfa2308c8f3049c4"
+   },
+   {
+    "name": "Season22.png",
+    "sha": "7c7016c715c1516cc1a01f3eaf8cd3769c393977"
+   },
+   {
+    "name": "Season23.png",
+    "sha": "1c69e10c710acda6bd5f36834f368c8c319f9d1b"
+   },
+   {
+    "name": "Season24.png",
+    "sha": "10d4c65846c8c7d61577d73e1982de58b4d0b064"
+   },
+   {
+    "name": "Season26.png",
+    "sha": "a5380f0aa5037bb4657ccc3d50ee8a5abf06f7d0"
+   },
+   {
+    "name": "Season27.png",
+    "sha": "ebeaa1467b920c755b16d662a51a48616ca713b6"
+   },
+   {
+    "name": "Season28.png",
+    "sha": "faf3fe2515da46235a59cd947b705393fd194ae3"
+   },
+   {
+    "name": "Season29.png",
+    "sha": "0527247757ae9b4487c9d1909e1293362bad1aff"
+   },
+   {
+    "name": "Season30.png",
+    "sha": "e5e8d17d85eecc341bcf588b75058ececbd8262b"
+   },
+   {
+    "name": "Season31.png",
+    "sha": "e41016b64fd777a2595ae5bf0896926c58500cab"
+   },
+   {
+    "name": "Season32.png",
+    "sha": "88cd9d5c85ac76c99c0d2721a1bec271f62a91b1"
+   },
+   {
+    "name": "Season33.png",
+    "sha": "00993e1f01bc091a013c7ccc94ca4fd4c89101e7"
+   },
+   {
+    "name": "Season34.png",
+    "sha": "17129750221b0d3d5669a42612fb41b1e6bb1ad9"
+   },
+   {
+    "name": "Season35.png",
+    "sha": "0cfe8510ec98a2914b636e8856e641e21b1272ab"
+   },
+   {
+    "name": "Season36.jpg",
+    "sha": "8c833cd5486f8239990a948854d7b1baecbf788b"
+   }
+  ],
+  "piratezekk": [
+   {
+    "name": "poster.png",
+    "sha": "d8245b3d14111b70e0a99656b4dafcddcc06b94b"
+   },
+   {
+    "name": "Season00.png",
+    "sha": "29581913c3affb2d9733a11e8a518caf2b86cd9b"
+   },
+   {
+    "name": "Season01.png",
+    "sha": "d4cf6c9057c6c7fa336a6d518b6e8a3179a85fb3"
+   },
+   {
+    "name": "Season02.png",
+    "sha": "3a848c9f60bdab1048de4baf8406a8c762dda076"
+   },
+   {
+    "name": "Season03.png",
+    "sha": "0d630b0c591e089796bd14f9209c05f18bfff372"
+   },
+   {
+    "name": "Season04.png",
+    "sha": "83e94566cb47ee784d5baab4738512820aae7457"
+   },
+   {
+    "name": "Season05.png",
+    "sha": "a7d05b8b939d147cbcae2a6232ee3a681ec867dc"
+   },
+   {
+    "name": "Season06.png",
+    "sha": "dfbdd5fe76d92e3b80415bf10243538e20d2fbc7"
+   },
+   {
+    "name": "Season07.png",
+    "sha": "59abaecf53ab329f9c813ef7ef78777b92374076"
+   },
+   {
+    "name": "Season08.png",
+    "sha": "80bfe9371a245bd0978109617d18245f3cddc9bb"
+   },
+   {
+    "name": "Season09.png",
+    "sha": "795b3f14a0aa86f2f8da861e92c35fae7e19451e"
+   },
+   {
+    "name": "Season10.png",
+    "sha": "1033b1a9235738b2bbb7cd184d9dc91d4276fe40"
+   },
+   {
+    "name": "Season11.png",
+    "sha": "39b52ac514a21a00a2f002106f461e980d6bc82b"
+   },
+   {
+    "name": "Season12.png",
+    "sha": "3d9f95b3b16ae8c180fa1839b3f338afb7adfd59"
+   },
+   {
+    "name": "Season13.png",
+    "sha": "a8ee9b3f9052fcf0b5caafdf447c951409fcb890"
+   },
+   {
+    "name": "Season14.png",
+    "sha": "f49d99a03a8a33915c30767ce7748a57d24e2803"
+   },
+   {
+    "name": "Season15.png",
+    "sha": "be13af1bf7b7682edf515a0f89f7baad1df89951"
+   },
+   {
+    "name": "Season16.png",
+    "sha": "b53130bfe2a2423576af1a57d0a1882c427aafce"
+   },
+   {
+    "name": "Season17.png",
+    "sha": "6614ad94246a262cb23c2326366870e3f49db6af"
+   },
+   {
+    "name": "Season18.png",
+    "sha": "a24650223c5a01a5c5cf3d6bb8403d686ca18752"
+   },
+   {
+    "name": "Season19.png",
+    "sha": "2e86656c0d454b6c0264075831138b40c3ff3fe4"
+   },
+   {
+    "name": "Season20.png",
+    "sha": "aea3b8ce2681458b9d08fabcb892264cf217fe43"
+   },
+   {
+    "name": "Season21.png",
+    "sha": "785a05b61c6e58a9462b6b0a2db175f4693ec764"
+   },
+   {
+    "name": "Season22.png",
+    "sha": "f674c2ab3460d2a7fbd2eaeb201af6dd655ec880"
+   },
+   {
+    "name": "Season23.png",
+    "sha": "079211328c5f830acbb08130c966b78b93b5ff09"
+   },
+   {
+    "name": "Season24.png",
+    "sha": "cb03cdd5394206aed54f39f88327d27e8520c5c3"
+   },
+   {
+    "name": "Season25.png",
+    "sha": "e77467949574bbb7811f3b365174ecf6eb2135b2"
+   },
+   {
+    "name": "Season26.png",
+    "sha": "7d5ff8dcc6d7422d1c1dd86002f2cff8893b2532"
+   },
+   {
+    "name": "Season27.png",
+    "sha": "a9a15f77e367ecf79917e4272544fc78780b4eeb"
+   },
+   {
+    "name": "Season28.png",
+    "sha": "eb901fae3937225ddab8465a9eef21daa8de79fa"
+   },
+   {
+    "name": "Season29.png",
+    "sha": "c1117e6a2b31132b23b1fcc60e96f9884a76c5c0"
+   },
+   {
+    "name": "Season30.png",
+    "sha": "08c6846d03acf2bf1f0e2494976d35ccadf44566"
+   },
+   {
+    "name": "Season31.png",
+    "sha": "0f22af0e52df096b61a67f0bec1a0620353d40a4"
+   },
+   {
+    "name": "Season32.png",
+    "sha": "c7791fce29f22110aa90fa010f7fbcb30f7e16bb"
+   },
+   {
+    "name": "Season33.png",
+    "sha": "b23d20a27a195faf15b06a394b154be6ead55894"
+   },
+   {
+    "name": "Season34.png",
+    "sha": "688b4d7275e4d5cf6e0be93fa2ff06e2107c651a"
+   },
+   {
+    "name": "Season35.png",
+    "sha": "408efe27157ef0b4ef4d0d61249be99952bd01e8"
+   },
+   {
+    "name": "Season36.png",
+    "sha": "900f2edb5d981b3b8922d0637a3b69b5b9e9ed81"
+   },
+   {
+    "name": "Season37.png",
+    "sha": "42edbd6beac7ca510fb2329462fd45163f8cb880"
+   }
+  ],
+  "mizzoufan523": [
+   {
+    "name": "Season01.png",
+    "sha": "4c59d87cd693b419d21915704a2b6b4273639d8b"
+   },
+   {
+    "name": "Season02.png",
+    "sha": "5edcb8f7b0c5e79852b0a05577d45886a2bc325a"
+   },
+   {
+    "name": "Season03.png",
+    "sha": "5d64872c0ba73fa6bb0a1a0ec618a3614abb3e5a"
+   },
+   {
+    "name": "Season04.png",
+    "sha": "29986011c4bda75d4da9c8baad7565efdc45e070"
+   },
+   {
+    "name": "Season05.png",
+    "sha": "5b9443ac1f28c738a97c2248f81c2dee5fc5f8f3"
+   },
+   {
+    "name": "Season06.png",
+    "sha": "66b712200ac706ed5bd2270d2ba1283739907b31"
+   },
+   {
+    "name": "Season07.png",
+    "sha": "a8b03af66a95686b8f6498b5952aaf60d7d9f0a9"
+   },
+   {
+    "name": "Season08.png",
+    "sha": "b74fbd85dd08fbea85384b8fb83c3abe522a7031"
+   },
+   {
+    "name": "Season09.png",
+    "sha": "023d5e71b0b69e927f3e46f3e94055282e815786"
+   },
+   {
+    "name": "Season10.png",
+    "sha": "34e861f7f7c13d719fdc55db3ea4d00a48609eaf"
+   },
+   {
+    "name": "Season11.png",
+    "sha": "00e7cec01e48ebc6b8abdc3b3df79bce63db25bd"
+   },
+   {
+    "name": "Season12.png",
+    "sha": "6e0df23dff6af8dcc21388b81864fcd2e3168586"
+   },
+   {
+    "name": "Season13.png",
+    "sha": "92c7d5f2188e5859d9bcda69d6fca60e0b430b25"
+   },
+   {
+    "name": "Season14.png",
+    "sha": "ac7c73006895f97bccd3bf65c4d7eff0479c38d9"
+   },
+   {
+    "name": "Season15.png",
+    "sha": "0b53ff813826fe5e2f5890a3332ae449d22bd109"
+   },
+   {
+    "name": "Season16.png",
+    "sha": "c042b5ea49ce6218f31e7127b9f2f6ebb08299c1"
+   },
+   {
+    "name": "Season17.png",
+    "sha": "40056bd55056828a6d0524481203e0e17cf01629"
+   },
+   {
+    "name": "Season18.png",
+    "sha": "48775bc1b81ef40a6d4c39b7997833e1c67ede0d"
+   },
+   {
+    "name": "Season19.png",
+    "sha": "37f278f7033a935aa515e6a6356383b2d446155b"
+   },
+   {
+    "name": "Season20.png",
+    "sha": "88c832a4812294144444f61c7eac07061c313186"
+   },
+   {
+    "name": "Season21.png",
+    "sha": "fdc022d2667d5e9b6ac234ae0f8c13249f48769a"
+   },
+   {
+    "name": "Season22.png",
+    "sha": "491245bbecb648a66f9942d17f4bfdfde7ced92d"
+   },
+   {
+    "name": "Season23.png",
+    "sha": "fd38bc20d9e2004965514d34ee179405deca16ea"
+   },
+   {
+    "name": "Season24.png",
+    "sha": "7cb03f2eaee7a3f89b8bb982d13a333564dbaa66"
+   },
+   {
+    "name": "Season25.png",
+    "sha": "0d7846c5a48b41078e39abefc6f0e02ee0b52d11"
+   },
+   {
+    "name": "Season26.png",
+    "sha": "fb41d3ba20128f114e337dce03c830d30386094b"
+   },
+   {
+    "name": "Season27.png",
+    "sha": "de2b2f3a4bb62a6ffe75df9d6ed018beb986f3fb"
+   },
+   {
+    "name": "Season28.png",
+    "sha": "7e2add77eeae5411f35abbfb65b1ff9a597187f0"
+   },
+   {
+    "name": "Season29.png",
+    "sha": "56bb006e4b3f905bec9b5b0195c0c2109d08e013"
+   },
+   {
+    "name": "Season30.png",
+    "sha": "e4453c695184004bb06982d7b2b1894356180827"
+   },
+   {
+    "name": "Season31.png",
+    "sha": "8f217f87ad5c68b6190771135433aad8d7f5f7c0"
+   },
+   {
+    "name": "Season32.png",
+    "sha": "d81330dae601b3ac3f313f9da30eef825a56b412"
+   },
+   {
+    "name": "Season33.png",
+    "sha": "9149acfd1594e7808ebf0bc7a8ed89131c3c3df5"
+   },
+   {
+    "name": "Season34.png",
+    "sha": "be5816c2694aa13c8b2e05302340f090cef97759"
+   },
+   {
+    "name": "Season35.png",
+    "sha": "8250ae679c692b3ce4ba5b568e45b94a563b7786"
+   },
+   {
+    "name": "Season36.png",
+    "sha": "99b05dfc2ef4c2a023ec1748475c9fc056a44c92"
+   }
+  ]
+ }
+}

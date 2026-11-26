@@ -1,0 +1,916 @@
+// Offline tests: the handler runs against recorded OnePacerr data (Specials,
+// Romance Dawn, and two Wano episodes) with a mocked `ether` host.
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+// @ts-ignore: plain ES module
+import { buildFileLists } from "../scripts/data-format.mjs";
+
+const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+
+let routes: Record<string, () => { status: number; body: string }>;
+let kv: Map<string, string>;
+let fetched: string[];
+let settings: Record<string, unknown>;
+let releaseFiles: (q: any) => any;
+
+const json = (body: unknown) => () => ({ status: 200, body: JSON.stringify(body) });
+const file = (name: string) => () => ({ status: 200, body: fixture(name) });
+
+// The link the plugin gives Ether for a poster (through the wsrv.nl image cache).
+const poster = (set: string, file: string, sha?: string) =>
+  `https://wsrv.nl/?url=raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${file}&maxage=1y` + (sha ? `&v=${sha.slice(0, 12)}` : "") + "&g=2";
+
+// The lists shipped with the plugin, built from the recorded one-pace-api
+// files the same way scripts/update-data.mjs builds data/.
+const FIXTURE_FILES = buildFileLists(JSON.parse(fixture("magnetURIs.json")), [JSON.parse(fixture("onigashima.json")), JSON.parse(fixture("shaved.json"))]);
+const names = (list: string[]) => list.map((name) => ({ name }));
+const FIXTURE_POSTERS = {
+  official: names(["poster.png", "Season01.png", "Season35.jpg"]),
+  piratezekk: names(["poster.png", "Season00.png", "Season01.png", "Season35.png"]),
+  mizzoufan523: names(["Season01.png", "Season35.png"]),
+};
+
+// A controllable clock, so tests can step through days.
+const realNow = Date.now;
+let offset = 0;
+Date.now = () => realNow() + offset;
+const advance = (ms: number) => void (offset += ms);
+
+function reset() {
+  offset = 0;
+  kv = new Map();
+  fetched = [];
+  settings = { sources: "torrent" };
+  releaseFiles = () => {
+    throw new Error("release_files not expected");
+  };
+  routes = {
+    "https://onepacerr.com/api/v1/metadata": file("metadata.json"),
+  };
+}
+
+(globalThis as any).ether = {
+  log: () => {},
+  settings: { get: () => settings },
+  kv: {
+    get: (k: string) => kv.get(k) ?? null,
+    put: (k: string, v: string) => void kv.set(k, v),
+    delete: (k: string) => void kv.delete(k),
+  },
+  http: {
+    fetch: ({ url }: { url: string }) => {
+      fetched.push(url);
+      const r = routes[url];
+      return r ? r() : { status: 404, body: "" };
+    },
+  },
+  sources: { resolve: (q: any) => releaseFiles(q) },
+};
+
+const { handle, setBundledData } = await import("../src/plugin.ts");
+const fixtureBundled = () => setBundledData({ files: FIXTURE_FILES }, { posters: FIXTURE_POSTERS });
+const call = (path: string, body: unknown = {}) => handle({ method: "POST", path, body }) as { status: number; body: any };
+const browse = (body: unknown) => call("/ether/v1/kinds/onepace/browse", body);
+const resolve = (item: unknown, extra: Record<string, unknown> = {}) =>
+  call("/ether/v1/kinds/onepace/resolve", { libraryKey: "lib", item, ...extra });
+const episode = (arc: number, ep: number) =>
+  browse({ parentId: `arc-${arc}` }).body.items.find((i: any) => i.index === ep);
+
+beforeEach(() => {
+  reset();
+  fixtureBundled();
+});
+
+test("root browse returns the One Pace show", () => {
+  const res = browse({ level: "show" });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.items.length, 1);
+  const show = res.body.items[0];
+  assert.equal(show.id, "one-pace");
+  assert.equal(show.title, "One Pace");
+  assert.equal(show.childCount, 3);
+  assert.equal(show.leafCount, 16);
+  assert.deepEqual(show.fields.contentRating, "TV-14");
+  assert.ok(show.fields.genres.includes("Adventure"));
+  assert.equal(show.art[0].url, poster("piratezekk", "poster.png"));
+  assert.ok(show.etag);
+});
+
+test("arcs are seasons in arc order, with Specials as 0", () => {
+  const arcs = browse({ parentId: "one-pace", level: "arc" }).body.items;
+  assert.deepEqual(arcs.map((a: any) => [a.id, a.index, a.title]), [
+    ["arc-0", 0, "Specials"],
+    ["arc-1", 1, "Romance Dawn"],
+    ["arc-35", 35, "Wano"],
+  ]);
+  const dawn = arcs[1];
+  assert.equal(dawn.parentId, "one-pace");
+  assert.equal(dawn.fields.saga, "East Blue");
+  assert.equal(dawn.fields.status, "Complete");
+  assert.equal(dawn.fields.mangaChapters, "1 - 7");
+  assert.equal(dawn.year, 2025);
+  assert.ok(dawn.art);
+  assert.equal(arcs[2].fields.status, "In progress");
+});
+
+test("episodes carry their torrent and exact file name", () => {
+  const ep = episode(1, 1);
+  assert.equal(ep.id, "ep-1-1");
+  assert.equal(ep.parentId, "arc-1");
+  assert.equal(ep.title, "Romance Dawn, the Dawn of an Adventure");
+  assert.equal(ep.playable, true);
+  assert.equal(ep.fields.durationSec, 1077);
+  const [f] = ep.hints.files;
+  assert.equal(f.infoHash, "cdab4a928dbbff643bbe5531f216eb36a60c85af");
+  assert.equal(f.bundle, true);
+  assert.match(f.file, /\[E5F09F49\]\.mkv$/);
+});
+
+test("Onigashima batch files are named from the shipped list (onigashima.json)", () => {
+  const ep = episode(35, 64);
+  assert.equal(ep.hints.files[0].file, "[1015-1017] Onigashima 30 - This is Otama!!.mp4");
+  const res = resolve(ep);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.sources[0].mime, "video/mp4");
+  assert.equal(res.body.sources[0].release.file, "[1015-1017] Onigashima 30 - This is Otama!!.mp4");
+});
+
+test("episodes with no released file are marked unavailable", () => {
+  const ep = episode(0, 1);
+  assert.equal(ep.playable, false);
+  assert.equal(ep.unavailable.code, "no_release");
+  assert.equal(resolve(ep).status, 404);
+});
+
+test("resolve returns a release with the bundle file selected", () => {
+  const res = resolve(episode(1, 2));
+  assert.equal(res.status, 200);
+  const [src] = res.body.sources;
+  assert.equal(src.pattern, "release");
+  assert.equal(src.id, "standard");
+  assert.equal(src.mime, "video/x-matroska");
+  assert.equal(src.release.infoHash, "cdab4a928dbbff643bbe5531f216eb36a60c85af");
+  assert.match(src.release.magnet, /^magnet:\?xt=urn:btih:cdab4a92/);
+  assert.match(src.release.file, /\[A465972A\]\.mkv$/);
+});
+
+test("a single-file torrent needs no file selector", () => {
+  const ep = episode(35, 1);
+  assert.equal(ep.hints.files[0].bundle, false);
+  // A known name is still passed, since it is exact.
+  assert.equal(resolve(ep).body.sources[0].release.file, "[One Pace][909-910] Wano 01 [1080p][F15AFDE0].mkv");
+  delete ep.hints.files[0].file;
+  const [src] = resolve(ep).body.sources;
+  assert.equal(src.release.file, undefined);
+  assert.equal(src.release.fileIndex, undefined);
+});
+
+test("an unknown bundle file is found with release_files by CRC32", () => {
+  const ep = episode(1, 3);
+  delete ep.hints.files[0].file;
+  const queries: any[] = [];
+  releaseFiles = (q) => {
+    queries.push(q);
+    return {
+      candidates: [
+        {
+          infoHash: q.infoHash,
+          files: [
+            { index: 0, path: "[One Pace][1-7] Romance Dawn [1080p]/[One Pace][1] Romance Dawn 01 [1080p][E5F09F49].mkv", size: 1 },
+            { index: 2, path: "[One Pace][1-7] Romance Dawn [1080p]/[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv", size: 1 },
+          ],
+        },
+      ],
+    };
+  };
+  const res = resolve(ep);
+  assert.equal(res.status, 200);
+  assert.equal(res.body.sources[0].release.file, "[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv");
+  assert.equal(queries[0].kind, "release_files");
+  // The listing is kept, so a second play makes no new query.
+  resolve(ep);
+  assert.equal(queries.length, 1);
+});
+
+test("a bundle file that cannot be found is refused, not guessed", () => {
+  const ep = episode(1, 4);
+  delete ep.hints.files[0].file;
+  releaseFiles = () => ({ candidates: [{ files: [{ index: 0, path: "other [00000000].mkv" }] }] });
+  const res = resolve(ep);
+  assert.equal(res.status, 404);
+  assert.equal(res.body.error.code, "file_unknown");
+});
+
+test("the preferred version comes first", () => {
+  const ep = episode(1, 1);
+  const standard = ep.hints.files[0];
+  ep.hints.files = [standard, { ...standard, variant: "extended", file: "ext [ABCDEF01].mkv" }];
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["standard", "extended"]);
+  settings = { sources: "torrent", version: "extended" };
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["extended", "standard"]);
+  // A frontend ticket pinned to one source gets only that source.
+  assert.deepEqual(resolve(ep, { source: "standard" }).body.sources.map((s: any) => s.id), ["standard"]);
+});
+
+test("level-only walks and paging", () => {
+  const all = browse({ level: "episode", limit: 10 });
+  assert.equal(all.body.items.length, 10);
+  assert.equal(all.body.total, 16);
+  assert.equal(all.body.nextCursor, "10");
+  const rest = browse({ level: "episode", limit: 10, cursor: "10" });
+  assert.equal(rest.body.items.length, 6);
+  assert.equal(rest.body.nextCursor, undefined);
+  assert.equal(browse({ parentId: "arc-1", level: "arc" }).body.items.length, 0);
+});
+
+test("item detail by id", () => {
+  assert.equal(call("/ether/v1/kinds/onepace/items/one-pace").body.id, "one-pace");
+  assert.equal(call("/ether/v1/kinds/onepace/items/arc-35").body.title, "Wano");
+  assert.equal(call("/ether/v1/kinds/onepace/items/ep-1-4").body.title, "The First");
+  assert.equal(call("/ether/v1/kinds/onepace/items/ep-9-9").status, 404);
+  assert.equal(call("/ether/v1/kinds/onepace/changes").status, 404);
+});
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+const METADATA = "https://onepacerr.com/api/v1/metadata";
+
+test("the only request is the daily metadata fetch from onepacerr.com", () => {
+  settings = { sources: "torrent" };
+  browse({});
+  browse({ parentId: "one-pace" });
+  browse({ parentId: "arc-1" });
+  assert.deepEqual(fetched, [METADATA]);
+  // A whole day of 15-minute syncs adds nothing.
+  for (let q = 1; q < 24 * 4; q++) {
+    advance(15 * 60 * 1000 - 1000);
+    browse({});
+    browse({ parentId: "one-pace" });
+    browse({ parentId: "arc-1" });
+  }
+  assert.deepEqual(fetched, [METADATA]);
+  // The next day, it is fetched again once.
+  advance(HOUR);
+  browse({});
+  assert.deepEqual(fetched, [METADATA, METADATA]);
+});
+
+test("new episodes in the API reach the library at the next update", () => {
+  browse({});
+  assert.equal(browse({ parentId: "arc-1" }).body.items.length, 4);
+  // OnePacerr adds an episode to Romance Dawn, in an unknown new bundle.
+  const meta = JSON.parse(fixture("metadata.json"));
+  const dawn = meta.arcs.find((a: any) => a.arc === 1);
+  dawn.episodes.push({
+    arc: 1,
+    episode: 5,
+    title: "A New Episode",
+    released: "2026-11-20T00:00:00.000Z",
+    files: { standard: { CRC32: "0BADF00D", hash: "ab".repeat(20), magnetURI: "magnet:?xt=urn:btih:" + "ab".repeat(20), duration: 1400, partOfBundle: true } },
+  });
+  routes[METADATA] = json(meta);
+  advance(DAY + 1000);
+  // Ether's sync walks from the root, which refreshes the catalogue first.
+  browse({});
+  const ep = browse({ parentId: "arc-1" }).body.items.find((i: any) => i.index === 5);
+  assert.equal(ep.title, "A New Episode");
+  assert.equal(ep.playable, true);
+  // Its file is found at play time in the torrent's listing, by the API's CRC32.
+  releaseFiles = (q) => ({ candidates: [{ infoHash: q.infoHash, files: [{ index: 3, path: "New/[One Pace][8] Romance Dawn 05 [1080p][0BADF00D].mkv", size: 1 }] }] });
+  assert.equal(resolve(ep).body.sources[0].release.file, "[One Pace][8] Romance Dawn 05 [1080p][0BADF00D].mkv");
+});
+
+test("a failed daily fetch keeps stored data and waits a day", () => {
+  browse({});
+  advance(DAY + 1000);
+  routes[METADATA] = () => ({ status: 503, body: "" });
+  const before = fetched.length;
+  const res = browse({});
+  assert.equal(res.status, 200);
+  assert.equal(res.body.items[0].id, "one-pace");
+  assert.equal(fetched.filter((u) => u === METADATA).length, 2);
+  // No retry later the same day, even though it failed.
+  advance(6 * HOUR);
+  browse({});
+  assert.equal(fetched.slice(before).filter((u) => u === METADATA).length, 1);
+});
+
+test("a first sync without the API reports an upstream error, then retries after an hour", () => {
+  routes[METADATA] = () => ({ status: 503, body: "" });
+  const res = browse({});
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error.code, "upstream");
+  assert.equal(browse({}).status, 502);
+  assert.equal(fetched.filter((u) => u === METADATA).length, 1);
+  routes[METADATA] = file("metadata.json");
+  advance(HOUR + 1000);
+  assert.equal(browse({}).status, 200);
+});
+
+test("poster sets", () => {
+  // piratezekk (the default): the show and every arc, Specials included.
+  let show = browse({}).body.items[0];
+  assert.equal(show.art[0].url, poster("piratezekk", "poster.png"));
+  let arcs = browse({ parentId: "one-pace" }).body.items;
+  assert.equal(arcs[0].art[0].url, poster("piratezekk", "Season00.png"));
+  assert.equal(arcs[1].art[0].url, poster("piratezekk", "Season01.png"));
+  assert.equal(arcs[2].art[0].url, poster("piratezekk", "Season35.png"));
+
+  settings = { sources: "torrent", posterSet: "official" };
+  show = browse({}).body.items[0];
+  assert.equal(show.art[0].url, poster("official", "poster.png"));
+  arcs = browse({ parentId: "one-pace" }).body.items;
+  assert.equal(arcs[0].art, undefined); // no Specials poster in this set
+  assert.equal(arcs[1].art[0].url, poster("official", "Season01.png"));
+  assert.equal(arcs[2].art[0].url, poster("official", "Season35.jpg"));
+
+  // mizzoufan523 has no show poster: the official one stands in.
+  settings = { sources: "torrent", posterSet: "mizzoufan523" };
+  assert.equal(browse({}).body.items[0].art[0].url, poster("official", "poster.png"));
+  assert.equal(browse({ parentId: "one-pace" }).body.items[1].art[0].url, poster("mizzoufan523", "Season01.png"));
+  // Changing sets needs no request.
+  assert.deepEqual(fetched, [METADATA]);
+});
+
+test("a poster file's Git blob id is part of its link", () => {
+  setBundledData({ files: FIXTURE_FILES }, { posters: { piratezekk: [{ name: "Season01.png", sha: "1".repeat(40) }] } });
+  assert.equal(browse({ parentId: "one-pace" }).body.items[1].art[0].url, poster("piratezekk", "Season01.png", "1".repeat(40)));
+});
+
+test("posters can be turned off", () => {
+  settings = { posterSet: "none" };
+  assert.equal(browse({}).body.items[0].art, undefined);
+  // The 1.x switch still works.
+  kv.clear();
+  settings = { posters: false };
+  assert.equal(browse({}).body.items[0].art, undefined);
+});
+
+// ---------- Usenet ----------
+
+const BUNDLE = { title: "[One Pace][1-7] Romance Dawn [1080p]", nzbUrl: "https://indexer.example/getnzb/bundle", indexerId: "7", indexer: "Example", size: 5e9 };
+const SINGLE = { title: "[One Pace][1] Romance Dawn 01 [1080p][E5F09F49]", nzbUrl: "https://indexer.example/getnzb/ep1", indexerId: "7", indexer: "Example", size: 1e9 };
+const JUNK = { title: "One Piece Film Red 2022 1080p", nzbUrl: "https://indexer.example/getnzb/junk", indexerId: "7" };
+const TORRENT = { title: "[One Pace][1-7] Romance Dawn [1080p]", torrentUrl: "https://tracker.example/t/1", infoHash: "cdab4a928dbbff643bbe5531f216eb36a60c85af" };
+
+/** A fake indexer + NZB lister. `results` maps a query to its search results. */
+function usenet(results: Record<string, any[]>, listings: Record<string, any[]> = {}) {
+  const calls: any[] = [];
+  releaseFiles = (q) => {
+    calls.push(q);
+    if (q.kind === "indexer_search") return { candidates: results[q.query] || [] };
+    if (q.kind === "release_files" && q.candidate) return { candidates: [{ ...q.candidate, files: listings[q.candidate.nzbRef || q.candidate.nzbUrl] || [] }] };
+    throw new Error("unexpected " + q.kind);
+  };
+  return calls;
+}
+
+const runJob = (item: unknown) => call("/ether/job/usenet", { libraryKey: "lib", item });
+
+test("first play of an arc waits for one Usenet search, then plays from Usenet", () => {
+  settings = {};
+  const calls = usenet(
+    { "One Pace Romance Dawn": [BUNDLE, SINGLE, JUNK, TORRENT] },
+    {
+      [BUNDLE.nzbUrl]: [
+        { index: 0, path: "[One Pace][1] Romance Dawn 01 [1080p][E5F09F49].mkv", size: 1000 },
+        { index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2000, sizeApproximate: true },
+        { index: 2, path: "Romance Dawn.par2", size: 10 },
+      ],
+    },
+  );
+  const ep2 = episode(1, 2);
+  const first = resolve(ep2);
+  assert.deepEqual(first.body, { pending: true, retryInMs: 3000, job: "/ether/job/usenet" });
+
+  assert.deepEqual(runJob(ep2).body, { done: true });
+  // Only the bundle was opened: the single-episode post is named for its episode, the rest did not match.
+  assert.deepEqual(calls.filter((q) => q.kind === "release_files").map((q) => q.candidate.nzbUrl), [BUNDLE.nzbUrl]);
+
+  const res = resolve(ep2);
+  assert.equal(res.status, 200);
+  const [nzb, torrent] = res.body.sources;
+  assert.equal(nzb.id, "usenet-standard");
+  assert.equal(nzb.label, "One Pace standard");
+  assert.equal(nzb.release.nzbUrl, BUNDLE.nzbUrl);
+  assert.equal(nzb.release.candidate.indexerId, "7");
+  assert.equal(nzb.release.file, "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv");
+  assert.equal(nzb.size, 2000);
+  assert.equal(nzb.sizeApproximate, true);
+  assert.equal(torrent.id, "standard");
+
+  // Another episode of the same arc resolves at once from the cached search.
+  const searches = calls.length;
+  const ep1 = resolve(episode(1, 1));
+  assert.equal(ep1.status, 200);
+  assert.equal(calls.length, searches);
+  // Episode 1 has its own post; either NZB is fine, the bundle is listed first.
+  assert.ok([BUNDLE.nzbUrl, SINGLE.nzbUrl].includes(ep1.body.sources[0].release.nzbUrl));
+});
+
+test("Ether 0.3.22 results play by nzbRef, not the deprecated link", () => {
+  settings = { sources: "usenet" };
+  // 0.3.22 mirrors the opaque reference in the deprecated nzbUrl field.
+  const bundle = { title: BUNDLE.title, nzbRef: "ref-bundle", nzbUrl: "ether-nzb:ref-bundle", indexerId: "7", indexer: "Example", size: 5e9 };
+  const single = { title: SINGLE.title, nzbRef: "ref-ep1", nzbUrl: "ether-nzb:ref-ep1", indexerId: "7", size: 1e9 };
+  // Results without any NZB reference (torrents) are ignored.
+  const calls = usenet(
+    { "One Pace Romance Dawn": [bundle, single, TORRENT] },
+    { "ref-bundle": [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2000 }] },
+  );
+  const ep2 = episode(1, 2);
+  assert.equal(resolve(ep2).body.pending, true);
+  assert.deepEqual(runJob(ep2).body, { done: true });
+  assert.deepEqual(calls.filter((q) => q.kind === "release_files").map((q) => q.candidate.nzbRef), ["ref-bundle"]);
+
+  const src = resolve(ep2).body.sources[0];
+  assert.equal(src.id, "usenet-standard");
+  assert.equal(src.release.nzbRef, "ref-bundle");
+  assert.equal(src.release.nzbUrl, undefined);
+  assert.equal(src.release.candidate.indexerId, "7");
+  assert.equal(src.release.file, "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv");
+  assert.equal(resolve(episode(1, 1)).body.sources[0].release.nzbRef, "ref-ep1");
+});
+
+test("an episode inside a posted archive is picked by member", () => {
+  settings = { sources: "usenet" };
+  usenet(
+    { "One Pace Romance Dawn": [BUNDLE] },
+    {
+      [BUNDLE.nzbUrl]: [
+        { index: 0, path: "abc123.part01.rar", size: 1, members: [{ index: 0, path: "Romance Dawn/[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv", size: 9 }] },
+        { index: 1, path: "abc123.part02.rar", size: 1 },
+      ],
+    },
+  );
+  const ep = episode(1, 3);
+  runJob(ep);
+  const [src] = resolve(ep).body.sources;
+  assert.equal(src.release.file, "abc123.part01.rar");
+  assert.equal(src.release.fileHint, "Romance Dawn/[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv");
+});
+
+test("Onigashima is searched by its batch name", () => {
+  settings = { sources: "usenet" };
+  const post = { title: "Onigashima Paced 1080p", nzbUrl: "https://indexer.example/getnzb/oni", indexerId: "7" };
+  const calls = usenet(
+    { "Onigashima Paced - Full Batch": [post] },
+    { [post.nzbUrl]: [{ index: 3, path: "Onigashima Paced/[1015-1017] Onigashima 30 - This is Otama!!.mp4", size: 5 }] },
+  );
+  const ep = episode(35, 64);
+  runJob(ep);
+  assert.ok(calls.some((q) => q.kind === "indexer_search" && q.query === "One Pace Wano"));
+  const [src] = resolve(ep).body.sources;
+  assert.equal(src.mime, "video/mp4");
+  assert.equal(src.release.file, "Onigashima Paced/[1015-1017] Onigashima 30 - This is Otama!!.mp4");
+});
+
+test("with nothing on Usenet, torrents play and later plays do not wait", () => {
+  settings = {};
+  usenet({});
+  const ep = episode(1, 2);
+  assert.equal(resolve(ep).body.pending, true);
+  runJob(ep);
+  const res = resolve(ep);
+  assert.deepEqual(res.body.sources.map((s: any) => s.id), ["standard"]);
+  assert.equal(resolve(episode(1, 4)).body.pending, undefined);
+});
+
+test("Usenet only refuses when indexers have nothing", () => {
+  settings = { sources: "usenet" };
+  usenet({});
+  const ep = episode(1, 2);
+  runJob(ep);
+  const res = resolve(ep);
+  assert.equal(res.status, 404);
+  assert.equal(res.body.error.code, "no_usenet_release");
+});
+
+test("a search that never finishes stops blocking torrents", () => {
+  settings = {};
+  const ep = episode(1, 2);
+  assert.equal(resolve(ep).body.pending, true);
+  kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 60_000));
+  const res = resolve(ep);
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.sources.map((s: any) => s.id), ["standard"]);
+  // Usenet only keeps waiting longer.
+  settings = { sources: "usenet" };
+  assert.equal(resolve(ep).body.pending, true);
+});
+
+test("torrents first, and a ticket pinned to the Usenet source", () => {
+  usenet(
+    { "One Pace Romance Dawn": [BUNDLE] },
+    { [BUNDLE.nzbUrl]: [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2 }] },
+  );
+  const ep = episode(1, 2);
+  runJob(ep);
+  settings = { sources: "torrent_first" };
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["standard", "usenet-standard"]);
+  assert.deepEqual(resolve(ep, { source: "usenet-standard" }).body.sources.map((s: any) => s.id), ["usenet-standard"]);
+  assert.deepEqual(resolve(ep, { source: "standard" }).body.sources.map((s: any) => s.id), ["standard"]);
+});
+
+test("indexer errors are cached as no result, not retried every play", () => {
+  settings = {};
+  let searches = 0;
+  releaseFiles = (q) => {
+    if (q.kind === "indexer_search") searches++;
+    throw new Error("no indexers configured");
+  };
+  const ep = episode(1, 2);
+  resolve(ep);
+  runJob(ep);
+  assert.ok(searches > 0);
+  const before = searches;
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["standard"]);
+  runJob(ep);
+  assert.equal(searches, before);
+});
+
+test("each arc is searched on Usenet at most once a day", () => {
+  settings = {};
+  const calls = usenet({ "One Pace Romance Dawn": [SINGLE] });
+  const ep = episode(1, 1);
+  resolve(ep);
+  runJob(ep);
+  runJob(ep);
+  const searches = () => calls.filter((q) => q.kind === "indexer_search").length;
+  const first = searches();
+  assert.ok(first > 0);
+  // Even with the cached result gone, the same day makes no new search.
+  kv.delete("usenet2:arc:1");
+  runJob(ep);
+  assert.equal(searches(), first);
+  advance(24 * 60 * 60 * 1000 + 1000);
+  runJob(ep);
+  assert.equal(searches(), first * 2);
+});
+
+test("the item format version is part of every etag", async () => {
+  const { ITEMS_VERSION } = await import("../src/plugin.ts");
+  assert.ok(ITEMS_VERSION >= 2);
+  const items = [browse({}).body.items[0], ...browse({ parentId: "one-pace" }).body.items, episode(1, 1)];
+  for (const item of items) {
+    const { etag, ...rest } = item;
+    // Same content without the version would give a different etag, so a
+    // version bump re-sends items Ether already stores.
+    assert.match(etag, /^[0-9a-f]{8}$/);
+    assert.notEqual(etag, plainEtag(rest));
+  }
+});
+
+function plainEtag(value: unknown): string {
+  const s = JSON.stringify(value);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+test("a call Ether refuses (as on install) does not use up the day", () => {
+  // During install Ether runs the plugin before network access works: the
+  // host throws instead of answering.
+  const real = routes[METADATA];
+  routes[METADATA] = () => {
+    throw new Error("check_dependency: declared network request needs a live test");
+  };
+  assert.equal(browse({}).status, 502);
+  // The first real sync a moment later fetches everything.
+  reset();
+  routes[METADATA] = real;
+  settings = { sources: "torrent", posterSet: "piratezekk" };
+  // reset() cleared KV, so put back what the refused run left behind.
+  assert.equal(browse({}).status, 200);
+});
+
+test("1.2.x gate marks are ignored after the update", () => {
+  // 1.2.x stored a failed attempt for the metadata URL at install time.
+  for (const k of [...kv.keys()]) kv.delete(k);
+  let h = 0x811c9dc5;
+  const s = JSON.stringify(METADATA);
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  kv.set("net:" + h.toString(16).padStart(8, "0"), JSON.stringify({ at: Date.now(), ok: false }));
+  assert.equal(browse({}).status, 200);
+});
+
+test("a sync cut off after fetching but before storing fetches again next time", () => {
+  // Simulate Ether restarting the plugin mid-call: the metadata request
+  // succeeds, then storing the show fails.
+  const realPut = (globalThis as any).ether.kv.put;
+  (globalThis as any).ether.kv.put = (k: string, v: string) => {
+    if (k === "show") throw new Error("plugin instance stopped");
+    realPut(k, v);
+  };
+  assert.equal(browse({}).status, 502);
+  (globalThis as any).ether.kv.put = realPut;
+  const before = fetched.filter((u) => u === METADATA).length;
+  advance(60 * 1000);
+  assert.equal(browse({}).status, 200);
+  assert.equal(fetched.filter((u) => u === METADATA).length, before + 1);
+});
+
+
+// ---------- posters and the update schedule ----------
+
+test("poster links go through the wsrv.nl image cache, which Ether caches for a year", () => {
+  const arcs = browse({ parentId: "one-pace" }).body.items;
+  for (const a of arcs.filter((x: any) => x.art)) {
+    assert.match(a.art[0].url, /^https:\/\/wsrv\.nl\/\?url=raw\.githubusercontent\.com\/eltharynd\/OnePacerr\/main\/posters\/piratezekk\/Season\d+\.(png|jpg)&maxage=1y&g=2$/);
+  }
+});
+
+test("the catalogue updates at the configured hour (UTC by default)", () => {
+  settings = { sources: "torrent", updateHour: "4" };
+  // Start at 05:30 UTC.
+  const start = new Date(Date.now());
+  start.setUTCHours(5, 30, 0, 0);
+  offset += start.getTime() - Date.now();
+  browse({});
+  const metadataCalls = () => fetched.filter((u) => u === METADATA).length;
+  assert.equal(metadataCalls(), 1);
+  // Not again until 04:00 the next day, even a full day later at 03:30.
+  advance(22 * HOUR);
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(HOUR); // 04:30
+  browse({});
+  assert.equal(metadataCalls(), 2);
+  assert.equal(new Date(Date.now()).getUTCHours(), 4);
+});
+
+test("12-hour updates come twice a day", () => {
+  settings = { sources: "torrent", updateEvery: "12h" };
+  browse({});
+  const metadataCalls = () => fetched.filter((u) => u === METADATA).length;
+  advance(11 * HOUR);
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(HOUR + 1000);
+  browse({});
+  assert.equal(metadataCalls(), 2);
+});
+
+test("12-hour updates at a set hour run at that hour and 12 hours later", () => {
+  settings = { sources: "torrent", updateEvery: "12h", updateHour: "4" };
+  // Start at 05:30 UTC: the next slots are 16:00 and 04:00.
+  const start = new Date(Date.now());
+  start.setUTCHours(5, 30, 0, 0);
+  offset += start.getTime() - Date.now();
+  browse({});
+  const metadataCalls = () => fetched.filter((u) => u === METADATA).length;
+  advance(10 * HOUR); // 15:30
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(HOUR); // 16:30
+  browse({});
+  assert.equal(metadataCalls(), 2);
+  assert.equal(new Date(Date.now()).getUTCHours(), 16);
+  advance(11 * HOUR); // 03:30
+  browse({});
+  assert.equal(metadataCalls(), 2);
+  advance(HOUR); // 04:30
+  browse({});
+  assert.equal(metadataCalls(), 3);
+});
+
+test("weekly updates wait about seven days", () => {
+  settings = { sources: "torrent", updateEvery: "weekly" };
+  browse({});
+  const metadataCalls = () => fetched.filter((u) => u === METADATA).length;
+  advance(6 * DAY);
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(DAY + 1000);
+  browse({});
+  assert.equal(metadataCalls(), 2);
+});
+
+test("changing the hour never brings two updates within 12 hours", () => {
+  settings = { sources: "torrent", updateHour: "4" };
+  const start = new Date(Date.now());
+  start.setUTCHours(3, 0, 0, 0);
+  offset += start.getTime() - Date.now();
+  browse({}); // fetched at 03:00
+  settings = { sources: "torrent", updateHour: "6" };
+  advance(4 * HOUR); // 07:00, past the new hour on the same day
+  browse({});
+  assert.equal(fetched.filter((u) => u === METADATA).length, 1);
+});
+
+/** Moves the test clock to a UTC time. */
+function setClock(iso: string) {
+  offset += Date.parse(iso) - Date.now();
+}
+const metadataCalls = () => fetched.filter((u) => u === METADATA).length;
+
+test("Update time is in the chosen time zone, with daylight saving (New York)", () => {
+  settings = { sources: "torrent", updateHour: "4", timeZone: "America/New_York" };
+  // Summer: 04:00 in New York is 08:00 UTC (UTC−4).
+  setClock("2026-07-10T09:00:00Z");
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(22 * HOUR + 30 * 60 * 1000); // 07:30 UTC next day: 03:30 in New York
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(HOUR); // 08:30 UTC: 04:30 in New York
+  browse({});
+  assert.equal(metadataCalls(), 2);
+  // Winter: 04:00 in New York is 09:00 UTC (UTC−5).
+  reset();
+  fixtureBundled();
+  settings = { sources: "torrent", updateHour: "4", timeZone: "America/New_York" };
+  setClock("2026-01-10T10:00:00Z");
+  browse({});
+  advance(22 * HOUR + 30 * 60 * 1000); // 08:30 UTC: 03:30 in New York
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(HOUR); // 09:30 UTC: 04:30 in New York
+  browse({});
+  assert.equal(metadataCalls(), 2);
+});
+
+test("Update time follows European and Australian daylight saving", () => {
+  // Paris in summer is UTC+2: 04:00 there is 02:00 UTC.
+  settings = { sources: "torrent", updateHour: "4", timeZone: "Europe/Paris" };
+  setClock("2026-06-01T03:00:00Z");
+  browse({});
+  advance(22 * HOUR + 30 * 60 * 1000); // 01:30 UTC
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(HOUR); // 02:30 UTC
+  browse({});
+  assert.equal(metadataCalls(), 2);
+  // Sydney in January is UTC+11: 04:00 there is 17:00 UTC the day before.
+  reset();
+  fixtureBundled();
+  settings = { sources: "torrent", updateHour: "4", timeZone: "Australia/Sydney" };
+  setClock("2026-01-10T18:00:00Z");
+  browse({});
+  advance(22 * HOUR + 30 * 60 * 1000); // 16:30 UTC
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(HOUR); // 17:30 UTC
+  browse({});
+  assert.equal(metadataCalls(), 2);
+});
+
+test("a half-hour time zone (India, UTC+5:30)", () => {
+  settings = { sources: "torrent", updateHour: "4", timeZone: "Asia/Kolkata" };
+  setClock("2026-03-01T00:00:00Z"); // 05:30 in India
+  browse({});
+  advance(22 * HOUR + 15 * 60 * 1000); // 22:15 UTC: 03:45 in India
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(30 * 60 * 1000); // 22:45 UTC: 04:15 in India
+  browse({});
+  assert.equal(metadataCalls(), 2);
+});
+
+test("12-hour updates at a set hour use the time zone too", () => {
+  settings = { sources: "torrent", updateEvery: "12h", updateHour: "4", timeZone: "Asia/Tokyo" };
+  // 04:00 and 16:00 in Tokyo are 19:00 and 07:00 UTC.
+  setClock("2026-05-01T08:00:00Z");
+  browse({});
+  advance(10 * HOUR + 30 * 60 * 1000); // 18:30 UTC
+  browse({});
+  assert.equal(metadataCalls(), 1);
+  advance(HOUR); // 19:30 UTC
+  browse({});
+  assert.equal(metadataCalls(), 2);
+  advance(11 * HOUR); // 06:30 UTC
+  browse({});
+  assert.equal(metadataCalls(), 2);
+  advance(HOUR); // 07:30 UTC
+  browse({});
+  assert.equal(metadataCalls(), 3);
+});
+
+test("episodes get a 16:9 image cut from their arc's poster", () => {
+  const crop = "&w=1280&h=720&fit=cover&a=top&output=jpg&q=85";
+  const ep = episode(1, 2);
+  assert.deepEqual(ep.art, [{ role: "thumb", url: poster("piratezekk", "Season01.png") + crop }]);
+  // Level-only walks and item detail carry it too.
+  const walked = browse({ level: "episode", limit: 100 }).body.items.find((i: any) => i.id === "ep-1-2");
+  assert.equal(walked.art[0].url, ep.art[0].url);
+  assert.equal(call("/ether/v1/kinds/onepace/items/ep-35-1").body.art[0].url, poster("piratezekk", "Season35.png") + crop);
+  // An arc without a poster in the set uses the show's.
+  settings = { sources: "torrent", posterSet: "official" };
+  assert.equal(episode(0, 1).art[0].url, poster("official", "poster.png") + crop);
+  // No posters, no episode images.
+  settings = { sources: "torrent", posterSet: "none" };
+  assert.equal(episode(1, 2).art, undefined);
+});
+
+test("the preferred version comes before the preferred source type", () => {
+  const withExtended = (ep: any) => {
+    const standard = ep.hints.files[0];
+    ep.hints.files = [standard, { ...standard, variant: "extended", crc32: "ABCDEF01", file: "ext [ABCDEF01].mkv" }];
+    return ep;
+  };
+  // Usenet has only the standard cut of episode 1.
+  settings = { sources: "usenet_first", version: "extended" };
+  usenet({ "One Pace Romance Dawn": [SINGLE] });
+  const ep = withExtended(episode(1, 1));
+  assert.equal(resolve(ep).body.pending, true);
+  runJob(ep);
+  const res = resolve(ep);
+  assert.deepEqual(res.body.sources.map((s: any) => s.id), ["extended", "usenet-standard", "standard"]);
+  assert.equal(res.body.ttlSec, 15 * 60);
+  // Standard preferred: Usenet first within each version.
+  settings = { sources: "usenet_first", version: "standard" };
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["usenet-standard", "standard", "extended"]);
+  settings = { sources: "torrent_first", version: "standard" };
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["standard", "usenet-standard", "extended"]);
+});
+
+test("Usenet posts with older encodes are matched by arc name and episode, and extended cuts by name", () => {
+  // Romance Dawn 02 gets an extended cut in the API.
+  const meta = JSON.parse(fixture("metadata.json"));
+  const ep2 = meta.arcs.find((a: any) => a.arc === 1).episodes.find((e: any) => e.episode === 2);
+  ep2.files.extended = { CRC32: "EEEEEEEE", hash: "cd".repeat(20), magnetURI: "magnet:?xt=urn:btih:" + "cd".repeat(20), duration: 1500, partOfBundle: false };
+  routes[METADATA] = json(meta);
+  settings = { sources: "usenet", version: "extended" };
+  // Posts as they are named on Usenet: older [En Sub] encodes whose CRC32s the API doesn't list.
+  const std = { title: "[1-7] Romance Dawn [En Sub][1080p]", nzbRef: "ref-std", indexerId: "7", size: 4e9 };
+  const ext = { title: "[1-7] Romance Dawn - Extended Cut [En Sub][1080p]", nzbRef: "ref-ext", indexerId: "7", size: 4.2e9 };
+  const extAgain = { ...ext, nzbRef: "ref-ext-2", indexerId: "8" };
+  const single = { title: "[One Pace][1] Romance Dawn 01 [1080p][En Sub][565515E3]", nzbRef: "ref-01", indexerId: "7", size: 1e9 };
+  const calls = usenet(
+    { "One Pace Romance Dawn": [std, ext, extAgain, single] },
+    {
+      "ref-std": [
+        { index: 0, path: "[1-7] Romance Dawn/[One Pace][1] Romance Dawn 01 [1080p][En Sub][11111111].mp4", size: 1 },
+        { index: 1, path: "[1-7] Romance Dawn/[One Pace][2] Romance Dawn 02 [1080p][En Sub][22222222].mp4", size: 2 },
+        { index: 2, path: "[1-7] Romance Dawn/Romance Dawn.nfo", size: 3 },
+      ],
+      "ref-ext": [
+        { index: 0, path: "[One Pace][1] Romance Dawn 01 [1080p][En Sub][11111111].mp4", size: 1 },
+        { index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][En Sub][33333333].mp4", size: 4 },
+      ],
+    },
+  );
+  browse({});
+  const ep = episode(1, 2);
+  assert.equal(resolve(ep).body.pending, true);
+  runJob(ep);
+  // The single-episode post needs no listing; the same post on two indexers is listed once.
+  assert.deepEqual(calls.filter((q) => q.kind === "release_files").map((q) => q.candidate.nzbRef).sort(), ["ref-ext", "ref-std"]);
+  const sources = resolve(ep).body.sources;
+  assert.deepEqual(sources.map((s: any) => s.id), ["usenet-extended", "usenet-standard"]);
+  assert.equal(sources[0].release.nzbRef, "ref-ext");
+  assert.equal(sources[0].release.file, "[One Pace][2] Romance Dawn 02 [1080p][En Sub][33333333].mp4");
+  assert.equal(sources[1].release.nzbRef, "ref-std");
+  assert.equal(sources[1].release.file, "[1-7] Romance Dawn/[One Pace][2] Romance Dawn 02 [1080p][En Sub][22222222].mp4");
+  // Episode 1 has no extended cut: the single post plays it as standard.
+  const one = resolve(episode(1, 1)).body.sources;
+  assert.deepEqual(one.map((s: any) => s.id), ["usenet-standard"]);
+  assert.equal(one[0].release.nzbRef, "ref-01");
+});
+
+test("an episode file named Extended is the extended cut in any post", () => {
+  const meta = JSON.parse(fixture("metadata.json"));
+  const ep2 = meta.arcs.find((a: any) => a.arc === 1).episodes.find((e: any) => e.episode === 2);
+  ep2.files.extended = { CRC32: "EEEEEEEE", hash: "cd".repeat(20), magnetURI: "magnet:?xt=urn:btih:" + "cd".repeat(20), partOfBundle: false };
+  routes[METADATA] = json(meta);
+  settings = { sources: "usenet", version: "standard" };
+  const post = { title: "One Pace Romance Dawn 1080p", nzbRef: "ref-all", indexerId: "7" };
+  usenet(
+    { "One Pace Romance Dawn": [post] },
+    {
+      "ref-all": [
+        { index: 0, path: "Romance Dawn 02 [1080p].mkv", size: 1 },
+        { index: 1, path: "Romance Dawn 02 Extended [1080p].mkv", size: 2 },
+        // Not episode 2: 12 and 20 must not count as 2.
+        { index: 2, path: "Romance Dawn 20 [1080p].mkv", size: 3 },
+      ],
+    },
+  );
+  browse({});
+  const ep = episode(1, 2);
+  resolve(ep);
+  runJob(ep);
+  const sources = resolve(ep).body.sources;
+  assert.deepEqual(sources.map((s: any) => [s.id, s.release.file]), [
+    ["usenet-standard", "Romance Dawn 02 [1080p].mkv"],
+    ["usenet-extended", "Romance Dawn 02 Extended [1080p].mkv"],
+  ]);
+});
+
+test("a post with the API's CRC32 wins over an earlier one matched only by name", () => {
+  settings = { sources: "usenet", version: "standard" };
+  const old = { title: "[One Pace][1] Romance Dawn 02 [1080p][En Sub][565515E3]", nzbRef: "ref-old", indexerId: "7" };
+  const current = { title: "[One Pace][2] Romance Dawn 02 [1080p][A465972A]", nzbRef: "ref-current", indexerId: "7" };
+  usenet({ "One Pace Romance Dawn": [old, current] });
+  const ep = episode(1, 2);
+  resolve(ep);
+  runJob(ep);
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => [s.id, s.release.nzbRef]), [["usenet-standard", "ref-current"]]);
+});

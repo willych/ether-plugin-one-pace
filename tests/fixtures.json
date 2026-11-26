@@ -1,0 +1,138 @@
+{
+  "cases": [
+    {
+      "name": "a ticket pinned to the torrent source picks the file inside the arc bundle",
+      "method": "POST",
+      "path": "/ether/v1/kinds/onepace/resolve",
+      "body": {
+        "libraryKey": "onepace",
+        "item": {
+          "id": "ep-1-2",
+          "level": "episode",
+          "title": "They Call Him \"Straw Hat\" Luffy",
+          "hints": {
+            "arc": 1,
+            "episode": 2,
+            "files": [
+              {
+                "variant": "standard",
+                "crc32": "A465972A",
+                "infoHash": "cdab4a928dbbff643bbe5531f216eb36a60c85af",
+                "magnet": "magnet:?xt=urn:btih:cdab4a928dbbff643bbe5531f216eb36a60c85af",
+                "bundle": true,
+                "durationSec": 1394,
+                "file": "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv"
+              }
+            ]
+          }
+        },
+        "source": "standard"
+      },
+      "wantStatus": 200,
+      "wantFields": {
+        "ttlSec": 900,
+        "sources": [
+          {
+            "id": "standard",
+            "label": "One Pace standard",
+            "pattern": "release",
+            "mime": "video/x-matroska",
+            "release": {
+              "magnet": "magnet:?xt=urn:btih:cdab4a928dbbff643bbe5531f216eb36a60c85af",
+              "infoHash": "cdab4a928dbbff643bbe5531f216eb36a60c85af",
+              "file": "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv"
+            },
+            "durationSec": 1394
+          }
+        ]
+      }
+    },
+    {
+      "name": "the first play of an arc waits for the Usenet search job",
+      "method": "POST",
+      "path": "/ether/v1/kinds/onepace/resolve",
+      "body": {
+        "libraryKey": "onepace",
+        "item": {
+          "id": "ep-35-1",
+          "level": "episode",
+          "title": "Onward to Wano",
+          "hints": {
+            "files": [
+              {
+                "variant": "extended",
+                "crc32": "11111111",
+                "infoHash": "1111111111111111111111111111111111111111",
+                "magnet": "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
+                "bundle": false
+              },
+              {
+                "variant": "standard",
+                "crc32": "F15AFDE0",
+                "infoHash": "2222222222222222222222222222222222222222",
+                "magnet": "magnet:?xt=urn:btih:2222222222222222222222222222222222222222",
+                "bundle": false
+              }
+            ],
+            "arc": 35
+          }
+        }
+      },
+      "wantStatus": 200,
+      "wantFields": {
+        "pending": true,
+        "retryInMs": 3000,
+        "job": "/ether/job/usenet"
+      }
+    },
+    {
+      "name": "browse reaches only declared hosts",
+      "method": "POST",
+      "path": "/ether/v1/kinds/onepace/browse",
+      "body": {
+        "level": "show"
+      },
+      "wantStatus": 502
+    },
+    {
+      "name": "no change feed",
+      "method": "POST",
+      "path": "/ether/v1/kinds/onepace/changes",
+      "body": {},
+      "wantStatus": 404
+    },
+    {
+      "name": "the Usenet job stops at the network boundary offline",
+      "method": "POST",
+      "path": "/ether/job/usenet",
+      "body": {
+        "libraryKey": "onepace",
+        "item": {
+          "id": "ep-35-1",
+          "level": "episode",
+          "title": "Onward to Wano",
+          "hints": {
+            "files": [
+              {
+                "variant": "extended",
+                "crc32": "11111111",
+                "infoHash": "1111111111111111111111111111111111111111",
+                "magnet": "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
+                "bundle": false
+              },
+              {
+                "variant": "standard",
+                "crc32": "F15AFDE0",
+                "infoHash": "2222222222222222222222222222222222222222",
+                "magnet": "magnet:?xt=urn:btih:2222222222222222222222222222222222222222",
+                "bundle": false
+              }
+            ],
+            "arc": 35
+          }
+        }
+      },
+      "wantStatus": 502
+    }
+  ]
+}

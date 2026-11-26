@@ -1,0 +1,69 @@
+name: Release
+
+# Push a tag named after the manifest version (v1.0.0) to build the package
+# from this commit and attach it to a GitHub release. The job prints the
+# plugins/com.willych.onepace.catalogue.yaml entry for
+# https://github.com/braedonsaunders/ether-plugins.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  # Packs with the latest Ether; also checked with the release the
+  # ether-plugins marketplace uses (MARKETPLACE_ETHER).
+  ETHER_VERSION: "0.3.22"
+  MARKETPLACE_ETHER: "0.3.21"
+  PLUGIN_ID: com.willych.onepace.catalogue
+  # The oldest Ether this plugin is tested on (`ether plugin publish` writes 0.3.14).
+  MIN_ETHER: "0.3.22"
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+      - name: Tag matches the manifest version
+        run: |
+          version=$(node -p "require('./manifest.json').version")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME does not match manifest version $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Offline tests
+        run: npm test
+      - name: Download the Ether CLIs
+        run: |
+          # Outside the plugin folder, so the package holds only the sources.
+          for v in "$ETHER_VERSION" "$MARKETPLACE_ETHER"; do
+            base="https://github.com/braedonsaunders/ether/releases/download/v$v"
+            dir="$RUNNER_TEMP/ether-$v"
+            mkdir -p "$dir"
+            curl -fsSL -o "$dir/ether-linux-amd64" "$base/ether-linux-amd64"
+            curl -fsSL -o "$dir/checksums.txt" "$base/checksums.txt"
+            (cd "$dir" && grep ' ether-linux-amd64$' checksums.txt | sha256sum -c - && chmod +x ether-linux-amd64)
+          done
+          echo "ETHER=$RUNNER_TEMP/ether-$ETHER_VERSION/ether-linux-amd64" >> "$GITHUB_ENV"
+          echo "ETHER_MARKETPLACE=$RUNNER_TEMP/ether-$MARKETPLACE_ETHER/ether-linux-amd64" >> "$GITHUB_ENV"
+      - name: Check, test and pack
+        run: |
+          "$ETHER" plugin check .
+          "$ETHER" plugin test .
+          "$ETHER_MARKETPLACE" plugin check .
+          "$ETHER" plugin pack -o "${PLUGIN_ID}-${VERSION}.etherpkg" .
+          sha256sum "${PLUGIN_ID}-${VERSION}.etherpkg"
+          "$ETHER_MARKETPLACE" plugin check "${PLUGIN_ID}-${VERSION}.etherpkg"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "${PLUGIN_ID}-${VERSION}.etherpkg" --title "One Pace $VERSION" --generate-notes
+      - name: Marketplace entry
+        run: |
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${PLUGIN_ID}-${VERSION}.etherpkg"
+          "$ETHER" plugin publish --url "$url" "${PLUGIN_ID}-${VERSION}.etherpkg" | sed "s/minEther: .*/minEther: ${MIN_ETHER}/" | tee publish.txt
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat publish.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,12 @@
+{
+  "name": "ether-plugin-one-pace",
+  "version": "1.0.0",
+  "private": true,
+  "description": "One Pace catalogue for Ether: every arc and episode from the OnePacerr API, played from Usenet or One Pace's torrents.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/plugin.test.ts",
+    "update-data": "node scripts/update-data.mjs"
+  },
+  "license": "MIT"
+}

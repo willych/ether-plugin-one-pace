@@ -1,0 +1,275 @@
+{
+ "lastUpdate": "2026-11-23T22:41:29.612Z",
+ "title": "One Pace",
+ "description": "As a child, Monkey D. Luffy dreamed of becoming King of the Pirates. But his life changed when he accidentally gained the power to stretch like rubber... at the cost of never being able to swim again! Years later, Luffy sets off in search of the \"One Piece\", said to be the greatest treasure in the world...\n\n~\n\nOne Pace is a fan project that recuts the *One Piece* anime in an endeavor to bring it more in line with the pacing of the original manga by Eiichiro Oda. The team accomplishes this by removing filler scenes not present in the source material, fixing animation errors and correcting subtitles.",
+ "genre": [
+  "Action",
+  "Adventure",
+  "Anime",
+  "Fantasy",
+  "Science Fiction",
+  "Comedy",
+  "Modern Odyssey",
+  "Shōnen Jump"
+ ],
+ "mpaa": "TV-14",
+ "customRating": "TV-14",
+ "arcs": [
+  {
+   "arc": 0,
+   "saga": "Specials",
+   "title": "Specials",
+   "description": "Occasionally, the One Pace team likes to have some extra fun, so we made animated specials. See alternative storylines with twists you might not have expected.",
+   "status": "complete",
+   "episodes": [
+    {
+     "arc": 0,
+     "episode": 1,
+     "title": "One Piece Fan Letter",
+     "description": "As the Straw Hat Pirates reunite on the Sabaody Archipelago, the various members of the island are drawn together like pieces of a puzzle, their love of certain members of the crew driving their actions and emotions."
+    },
+    {
+     "arc": 0,
+     "episode": 2,
+     "title": "Wapol's Omnivorous Hurrah",
+     "description": "Having been propelled onto an unknown island by Luffy, Wapol experiences life as a homeless man for the first time. Eventually, he uses his Baku Baku powers to create unique toys by fusing different objects together and begins to work his way back up the social ladder by selling these toys to children. In the end, he opens his own shop and marries \"Miss Universe\" Kinderella."
+    },
+    {
+     "arc": 0,
+     "episode": 3,
+     "title": "Strong World",
+     "description": "Three years before the beginning of the Golden Age of Piracy, word arrives at Marineford that Shiki and the Roger Pirates have made contact at Edd War in the New World. Monkey D. Garp, hearing the news, heads off with Sengoku to meet them.",
+     "files": {
+      "standard": {
+       "CRC32": "76B2C869",
+       "hash": "a3b449356e0e57fac111b7382d55d0a1fa5ddafb",
+       "magnetURI": "magnet:?xt=urn:btih:a3b449356e0e57fac111b7382d55d0a1fa5ddafb&dn=%5BOne+Pace%5D+Specials&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Ftracker.openbittorrent.com%3A80&tr=udp%3A%2F%2Ftracker.publicbt.com%3A80&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969&tr=udp%3A%2F%2Ftracker.leechers-paradise.org%3A6969&tr=udp%3A%2F%2Fzer0day.ch%3A1337&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=http%3A%2F%2Fanidex.moe%3A6969%2Fannounce",
+       "variant": "standard",
+       "partOfBundle": true
+      }
+     }
+    },
+    {
+     "arc": 0,
+     "episode": 4,
+     "title": "Straw Hat Theatre",
+     "description": "A series of shorts featuring the Straw Hats parodying various genres, such as fairy tales and science-fiction."
+    },
+    {
+     "arc": 0,
+     "episode": 5,
+     "title": "Romance Dawn, Version 2",
+     "description": "This is a story of Luffy in an alternate reality. While sailing on the sea by himself, a strange bird crashes into his small boat. He looks up to find a giant ship where a girl named Anne has been captured. It seems like the bird belongs to her.",
+     "files": {
+      "standard": {
+       "CRC32": "5E77445F",
+       "hash": "9a825f40a0a36882a51e221fff3e5b54d342f7f4",
+       "magnetURI": "magnet:?xt=urn:btih:9a825f40a0a36882a51e221fff3e5b54d342f7f4&dn=%5BOne%20Pace%5D%5BRomance%20Dawn%20v2%5D%20Romance%20Dawn%20v2%20%5B1080p%5D%5B5E77445F%5D.mkv&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce",
+       "variant": "standard"
+      }
+     }
+    },
+    {
+     "arc": 0,
+     "episode": 6,
+     "title": "Whole Cake Island 01 (April Fools 2017)",
+     "description": "Luffy's team -- plus a stowaway -- sets out from Zou on their way to win back Sanji. Meanwhile, the leading families and leaders of the world make their way to the Holy Land, Mary Geoise, for a pivotal round table conference.",
+     "files": {
+      "standard": {
+       "CRC32": "EDB72EE5",
+       "hash": "a3b449356e0e57fac111b7382d55d0a1fa5ddafb",
+       "magnetURI": "magnet:?xt=urn:btih:a3b449356e0e57fac111b7382d55d0a1fa5ddafb&dn=%5BOne+Pace%5D+Specials&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Ftracker.openbittorrent.com%3A80&tr=udp%3A%2F%2Ftracker.publicbt.com%3A80&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969&tr=udp%3A%2F%2Ftracker.leechers-paradise.org%3A6969&tr=udp%3A%2F%2Fzer0day.ch%3A1337&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=http%3A%2F%2Fanidex.moe%3A6969%2Fannounce",
+       "variant": "standard",
+       "partOfBundle": true
+      }
+     }
+    },
+    {
+     "arc": 0,
+     "episode": 7,
+     "title": "Gaimon 01 (April Fools 2021)",
+     "description": "The Straw Hats venture to the fabled \"Treasure Island\" to discover riches, adventure, and... strange creatures. Oh, and everything is in Klingon for some reason.",
+     "files": {
+      "standard": {
+       "CRC32": "EFF6059A",
+       "hash": "06b1f1e89dc70b3bd217cd656605ebd3ac5c983a",
+       "magnetURI": "magnet:?xt=urn:btih:06b1f1e89dc70b3bd217cd656605ebd3ac5c983a&dn=%5BOne%20Pace%5D%5B42%2C22%5D%20Gaimon%20%5B480p%5D%5BEFF6059A%5D&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce",
+       "variant": "standard"
+      }
+     }
+    },
+    {
+     "arc": 0,
+     "episode": 8,
+     "title": "Tournament of Power",
+     "description": "The stage is set for an epic battle as the greatest warriors from different universes to fight for their survival. Get ready for an unforgettable fight like no other, as this episode will have you holding your breath until the very end."
+    },
+    {
+     "arc": 0,
+     "episode": 9,
+     "title": "The Desert Doo Doo Hits the Fan (April Fools 2024)",
+     "description": "When Crocodile yells \"Oh no! Water!\" it's game over! Join Monkey D. Luffy and his courageous crew—Nami, Usopp, Chopper (who does doctoring), Sanji, and Zolo—as they save Alabasta from the crooked clutches of Baroque Works!"
+    },
+    {
+     "arc": 0,
+     "episode": 10,
+     "title": "Warship Island 01 (April Fools 2025)",
+     "description": "The discovery of a small girl adrift in an abandoned life boat interrupts Luffy and crew's voyage to the Grand Line."
+    }
+   ]
+  },
+  {
+   "arc": 1,
+   "saga": "East Blue",
+   "title": "Romance Dawn",
+   "description": "Monkey D. Luffy sets out on an adventure to form a crew, find the legendary One Piece, and become the pirate king.",
+   "status": "complete",
+   "mangaChapters": "1 - 7",
+   "mangaChaptersCount": 7,
+   "animeEpisodes": "1 - 4, 19",
+   "animeEpisodesCount": 5,
+   "fillerEpisodes": "",
+   "paceEpisodesCount": 4,
+   "animeMinutes": 105,
+   "paceMinutes": 76,
+   "savedMinutes": 28,
+   "savedPercentage": 0.27,
+   "resolution": "1080p",
+   "episodes": [
+    {
+     "arc": 1,
+     "episode": 1,
+     "title": "Romance Dawn, the Dawn of an Adventure",
+     "description": "Influenced by the straw-hat-wearing pirate Red-Haired Shanks, an enthusiastic young boy named Monkey D. Luffy dreams of one day becoming King of the Pirates.",
+     "mangaChapters": "1",
+     "animeEpisodes": "Episode of East Blue, \n312 (Intro)",
+     "released": "2025-05-03T00:00:00.000Z",
+     "files": {
+      "standard": {
+       "CRC32": "E5F09F49",
+       "hash": "cdab4a928dbbff643bbe5531f216eb36a60c85af",
+       "magnetURI": "magnet:?xt=urn:btih:cdab4a928dbbff643bbe5531f216eb36a60c85af&dn=%5BOne+Pace%5D%5B1-7%5D+Romance+Dawn+%5B1080p%5D&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=https%3A%2F%2Ftracker1.520.jp%3A443%2Fannounce&tr=udp%3A%2F%2Fopentracker.i2p.rocks%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&tr=http%3A%2F%2Ftracker.openbittorrent.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.openbittorrent.com%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=http%3A%2F%2Fbt.endpot.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker1.bt.moack.co.kr%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.tiny-vps.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker-udp.gbitt.info%3A80%2Fannounce&tr=udp%3A%2F%2Fretracker01-msk-virt.corbina.net%3A80%2Fannounce&tr=udp%3A%2F%2Fp4p.arenabg.com%3A1337%2Fannounce&tr=udp%3A%2F%2Fmovies.zsw.ca%3A6969%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce&tr=https%3A%2F%2Ftracker.gbitt.info%3A443%2Fannounce&tr=https%3A%2F%2Ftr.burnabyhighstar.com%3A443%2Fannounce&tr=http%3A%2F%2Ftracker.gbitt.info%3A80%2Fannounce",
+       "duration": 1077,
+       "variant": "standard",
+       "partOfBundle": true
+      }
+     }
+    },
+    {
+     "arc": 1,
+     "episode": 2,
+     "title": "They Call Him \"Straw Hat\" Luffy",
+     "description": "While Alvida and her pirates plunder a cruise ship, they come across a barrel containing a strange boy named Monkey D. Luffy. The timid Koby befriends Luffy, and they share their grand dreams with each other.",
+     "mangaChapters": "2",
+     "animeEpisodes": "1",
+     "released": "2025-05-03T00:00:00.000Z",
+     "files": {
+      "standard": {
+       "CRC32": "A465972A",
+       "hash": "cdab4a928dbbff643bbe5531f216eb36a60c85af",
+       "magnetURI": "magnet:?xt=urn:btih:cdab4a928dbbff643bbe5531f216eb36a60c85af&dn=%5BOne+Pace%5D%5B1-7%5D+Romance+Dawn+%5B1080p%5D&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=https%3A%2F%2Ftracker1.520.jp%3A443%2Fannounce&tr=udp%3A%2F%2Fopentracker.i2p.rocks%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&tr=http%3A%2F%2Ftracker.openbittorrent.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.openbittorrent.com%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=http%3A%2F%2Fbt.endpot.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker1.bt.moack.co.kr%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.tiny-vps.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker-udp.gbitt.info%3A80%2Fannounce&tr=udp%3A%2F%2Fretracker01-msk-virt.corbina.net%3A80%2Fannounce&tr=udp%3A%2F%2Fp4p.arenabg.com%3A1337%2Fannounce&tr=udp%3A%2F%2Fmovies.zsw.ca%3A6969%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce&tr=https%3A%2F%2Ftracker.gbitt.info%3A443%2Fannounce&tr=https%3A%2F%2Ftr.burnabyhighstar.com%3A443%2Fannounce&tr=http%3A%2F%2Ftracker.gbitt.info%3A80%2Fannounce",
+       "duration": 1259,
+       "variant": "standard",
+       "partOfBundle": true
+      }
+     }
+    },
+    {
+     "arc": 1,
+     "episode": 3,
+     "title": "The Pirate King and the Master Swordsman",
+     "description": "In search of members for his pirate crew, Luffy with his new friend Koby arrive at Shells Town. There, they track down the renowned Pirate Hunter Zoro but run afoul of Helmeppo, son of the infamous Captain Morgan.",
+     "mangaChapters": "3-4",
+     "animeEpisodes": "2, 19",
+     "released": "2025-05-03T00:00:00.000Z",
+     "files": {
+      "standard": {
+       "CRC32": "2DEB2701",
+       "hash": "cdab4a928dbbff643bbe5531f216eb36a60c85af",
+       "magnetURI": "magnet:?xt=urn:btih:cdab4a928dbbff643bbe5531f216eb36a60c85af&dn=%5BOne+Pace%5D%5B1-7%5D+Romance+Dawn+%5B1080p%5D&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=https%3A%2F%2Ftracker1.520.jp%3A443%2Fannounce&tr=udp%3A%2F%2Fopentracker.i2p.rocks%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&tr=http%3A%2F%2Ftracker.openbittorrent.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.openbittorrent.com%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=http%3A%2F%2Fbt.endpot.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker1.bt.moack.co.kr%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.tiny-vps.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker-udp.gbitt.info%3A80%2Fannounce&tr=udp%3A%2F%2Fretracker01-msk-virt.corbina.net%3A80%2Fannounce&tr=udp%3A%2F%2Fp4p.arenabg.com%3A1337%2Fannounce&tr=udp%3A%2F%2Fmovies.zsw.ca%3A6969%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce&tr=https%3A%2F%2Ftracker.gbitt.info%3A443%2Fannounce&tr=https%3A%2F%2Ftr.burnabyhighstar.com%3A443%2Fannounce&tr=http%3A%2F%2Ftracker.gbitt.info%3A80%2Fannounce",
+       "duration": 1720,
+       "variant": "standard",
+       "partOfBundle": true
+      }
+     }
+    },
+    {
+     "arc": 1,
+     "episode": 4,
+     "title": "The First",
+     "description": "Luffy convinces the captive Zoro to join his pirate crew, but they must first defeat the tyrannical Captain Morgan.",
+     "mangaChapters": "5-7",
+     "animeEpisodes": "3",
+     "released": "2025-05-03T00:00:00.000Z",
+     "files": {
+      "standard": {
+       "CRC32": "6E46167D",
+       "hash": "cdab4a928dbbff643bbe5531f216eb36a60c85af",
+       "magnetURI": "magnet:?xt=urn:btih:cdab4a928dbbff643bbe5531f216eb36a60c85af&dn=%5BOne+Pace%5D%5B1-7%5D+Romance+Dawn+%5B1080p%5D&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=https%3A%2F%2Ftracker1.520.jp%3A443%2Fannounce&tr=udp%3A%2F%2Fopentracker.i2p.rocks%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&tr=http%3A%2F%2Ftracker.openbittorrent.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.openbittorrent.com%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=http%3A%2F%2Fbt.endpot.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker1.bt.moack.co.kr%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.tiny-vps.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker-udp.gbitt.info%3A80%2Fannounce&tr=udp%3A%2F%2Fretracker01-msk-virt.corbina.net%3A80%2Fannounce&tr=udp%3A%2F%2Fp4p.arenabg.com%3A1337%2Fannounce&tr=udp%3A%2F%2Fmovies.zsw.ca%3A6969%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce&tr=https%3A%2F%2Ftracker.gbitt.info%3A443%2Fannounce&tr=https%3A%2F%2Ftr.burnabyhighstar.com%3A443%2Fannounce&tr=http%3A%2F%2Ftracker.gbitt.info%3A80%2Fannounce",
+       "duration": 1083,
+       "variant": "standard",
+       "partOfBundle": true
+      }
+     }
+    }
+   ]
+  },
+  {
+   "arc": 35,
+   "saga": "Four Emperors",
+   "title": "Wano",
+   "description": "The Straw Hats finally regroup in Wano to carry out theirs and their allies' ultimate goal: to see to the Emperor Kaido's downfall and restore the Kozuki family to its rightful place of power.",
+   "status": "wip",
+   "mangaChapters": "909 - 1057",
+   "mangaChaptersCount": 149,
+   "animeEpisodes": "890 - 1085",
+   "animeEpisodesCount": 142,
+   "fillerEpisodes": "895-896, 1029 - 1030, 1084",
+   "paceEpisodesCount": 63,
+   "animeMinutes": 3124,
+   "paceMinutes": 1801,
+   "savedMinutes": 1322,
+   "savedPercentage": 0.42345283824157076,
+   "resolution": "1080p",
+   "episodes": [
+    {
+     "arc": 35,
+     "episode": 1,
+     "title": "Onward to Wano",
+     "description": "Luffy and the others see familiar faces in a newspaper article about the Reverie right as they approach Wano. However, this dangerous and foreboding land is as inaccessible as it is mysterious, with the sea itself acting as a barrier!",
+     "mangaChapters": "909-910",
+     "animeEpisodes": "890-891",
+     "released": "2025-04-04T00:00:00.000Z",
+     "files": {
+      "standard": {
+       "CRC32": "F15AFDE0",
+       "hash": "a95a47258e52e42532aa2960a0e0a979c1d259a8",
+       "magnetURI": "magnet:?xt=urn:btih:a95a47258e52e42532aa2960a0e0a979c1d259a8&dn=%5BOne+Pace%5D%5B909-910%5D+Wano+01+%5B1080p%5D%5BF15AFDE0%5D.mkv&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=https%3A%2F%2Ftracker1.520.jp%3A443%2Fannounce&tr=udp%3A%2F%2Fopentracker.i2p.rocks%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.demonii.com%3A1337%2Fannounce&tr=http%3A%2F%2Ftracker.openbittorrent.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.openbittorrent.com%3A6969%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce&tr=http%3A%2F%2Fbt.endpot.com%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker1.bt.moack.co.kr%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.tiny-vps.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker-udp.gbitt.info%3A80%2Fannounce&tr=udp%3A%2F%2Fretracker01-msk-virt.corbina.net%3A80%2Fannounce&tr=udp%3A%2F%2Fp4p.arenabg.com%3A1337%2Fannounce&tr=udp%3A%2F%2Fmovies.zsw.ca%3A6969%2Fannounce&tr=udp%3A%2F%2Fexplodie.org%3A6969%2Fannounce&tr=https%3A%2F%2Ftracker.gbitt.info%3A443%2Fannounce&tr=https%3A%2F%2Ftr.burnabyhighstar.com%3A443%2Fannounce&tr=http%3A%2F%2Ftracker.gbitt.info%3A80%2Fannounce",
+       "duration": 1368,
+       "variant": "standard",
+       "partOfBundle": false
+      }
+     }
+    },
+    {
+     "arc": 35,
+     "episode": 64,
+     "title": "[ONI] This is Otama!!",
+     "description": "Onigashima Paced Placeholder",
+     "released": "2024-01-20T00:00:00.000Z",
+     "mangaChapters": "1015-1017",
+     "files": {
+      "standard": {
+       "CRC32": "E6DBAAB1",
+       "hash": "4d04775faae4513ad07eb10774e1335c64a6d810",
+       "magnetURI": "magnet:?xt=urn:btih:4d04775faae4513ad07eb10774e1335c64a6d810&dn=Onigashima%20Paced%20-%20Full%20Batch&tr=http%3A%2F%2Fnyaa.tracker.wf%3A7777%2Fannounce&tr=udp%3A%2F%2Fopen.stealth.si%3A80%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&tr=udp%3A%2F%2Fexodus.desync.com%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.torrent.eu.org%3A451%2Fannounce",
+       "duration": 1440,
+       "variant": "standard",
+       "partOfBundle": true
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

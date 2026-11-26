@@ -1,0 +1,158 @@
+{
+  "id": "com.willych.onepace.catalogue",
+  "name": "One Pace",
+  "version": "1.0.0",
+  "description": "One Pace, the One Piece fan edit missing from TMDB and TheTVDB, as a library of arcs and episodes, played through your providers.",
+  "ether": {
+    "protocol": 1,
+    "kind": "content",
+    "capabilities": [
+      "catalog_provider",
+      "kind_resolver"
+    ],
+    "summary": "$t:summary",
+    "icon": "assets/icon.svg",
+    "author": {
+      "name": "willych"
+    },
+    "license": "MIT",
+    "repo": "https://github.com/willych/ether-plugin-one-pace",
+    "runtime": {
+      "kind": "hosted",
+      "entry": "src/plugin.ts"
+    },
+    "permissions": {
+      "network": [
+        "onepacerr.com"
+      ],
+      "sources": "search"
+    },
+    "strings": {
+      "en": "i18n/en.json"
+    },
+    "settings": {
+      "$ref": "settings.schema.json"
+    },
+    "contributes": {
+      "mediaKinds": [
+        {
+          "key": "onepace",
+          "label": "$t:kind_label",
+          "media": "video",
+          "library": {
+            "name": "One Pace"
+          },
+          "levels": [
+            {
+              "key": "show",
+              "label": "Show",
+              "role": "show"
+            },
+            {
+              "key": "arc",
+              "label": "Arc",
+              "container": true
+            },
+            {
+              "key": "episode",
+              "label": "Episode",
+              "role": "episode",
+              "playable": true
+            }
+          ],
+          "fields": [
+            {
+              "key": "genres",
+              "type": "strings",
+              "label": "Genres",
+              "indexed": true
+            },
+            {
+              "key": "contentRating",
+              "type": "string",
+              "label": "Content rating",
+              "indexed": true
+            },
+            {
+              "key": "saga",
+              "type": "string",
+              "label": "Saga",
+              "indexed": true
+            },
+            {
+              "key": "status",
+              "type": "string",
+              "label": "Status",
+              "indexed": true
+            },
+            {
+              "key": "mangaChapters",
+              "type": "string",
+              "label": "Manga chapters"
+            },
+            {
+              "key": "animeEpisodes",
+              "type": "string",
+              "label": "Anime episodes"
+            },
+            {
+              "key": "resolution",
+              "type": "string",
+              "label": "Resolution"
+            },
+            {
+              "key": "audioLanguages",
+              "type": "strings",
+              "label": "Audio languages"
+            },
+            {
+              "key": "subtitleLanguages",
+              "type": "strings",
+              "label": "Subtitle languages"
+            },
+            {
+              "key": "durationSec",
+              "type": "duration",
+              "label": "Duration"
+            },
+            {
+              "key": "versions",
+              "type": "strings",
+              "label": "Versions"
+            }
+          ],
+          "present": {
+            "plex": {
+              "base": "show"
+            },
+            "mediaBrowser": {
+              "collectionType": "tvshows",
+              "itemTypes": {
+                "show": "Series",
+                "arc": "Season",
+                "episode": "Episode"
+              }
+            }
+          },
+          "browse": {
+            "sorts": [
+              "title",
+              "index",
+              "released",
+              "added"
+            ],
+            "facets": [
+              "saga",
+              "status"
+            ],
+            "search": true
+          },
+          "sync": {
+            "mode": "pull",
+            "refresh": "15m"
+          }
+        }
+      ]
+    }
+  }
+}
