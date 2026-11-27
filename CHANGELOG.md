@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.4
+
+### Changed
+
+- **Torrents only when they can play.** With Ether 0.3.23 or later, the plugin asks Ether whether you have a debrid service enabled. Without one, it skips torrents: plays come from Usenet, no torrent release is opened, and with only torrent indexers a play fails at once instead of searching. On Ether 0.3.22, nothing changes.
+- Tested with Ether 0.3.23.
+
 ## 1.0.3
 
 ### Changed

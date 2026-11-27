@@ -90,7 +90,7 @@ A torrent missing from the list still plays: its file is found by CRC32 in a lis
 
 Versions follow SemVer, in small steps: most releases are a patch. Add the changes to `CHANGELOG.md` under the new version, with upgrade notes when settings or behaviour change for existing owners.
 
-`.github/workflows/ci.yml` runs the offline tests, `ether plugin check` and `ether plugin test` on every push and pull request, with Ether 0.3.22 and with 0.3.21, the release the marketplace checks packages with. The Ether CLI is downloaded from Ether's releases and checked against their SHA-256.
+`.github/workflows/ci.yml` runs the offline tests, `ether plugin check` and `ether plugin test` on every push and pull request, with Ether 0.3.23 (the latest), 0.3.22 (the oldest the plugin supports, which packs releases) and 0.3.21, the release the marketplace checks packages with. The Ether CLI is downloaded from Ether's releases and checked against their SHA-256.
 
 To release, bump `version` in `manifest.json` and `package.json`, commit, and push a tag with that version:
 

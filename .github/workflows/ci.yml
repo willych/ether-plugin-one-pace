@@ -15,8 +15,9 @@ jobs:
       fail-fast: false
       matrix:
         # 0.3.21: the release the ether-plugins marketplace checks packages
-        # with (its ETHER_REF). 0.3.22: the latest Ether.
-        ether: ["0.3.21", "0.3.22"]
+        # with (its ETHER_REF). 0.3.22: the oldest Ether the plugin supports
+        # (minEther), which packs releases. 0.3.23: the latest Ether.
+        ether: ["0.3.21", "0.3.22", "0.3.23"]
     name: Ether ${{ matrix.ether }}
     steps:
       - uses: actions/checkout@v5

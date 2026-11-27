@@ -10,7 +10,7 @@ Needs Ether 0.3.22 or later. The plugin's only outbound requests go to `onepacer
 
 Install **One Pace** from **Plugins › Marketplace** in Ether once it's listed there, or download the `.etherpkg` from this project's releases and add it in **Server › Plugins › Add**. Review the permissions and enable it. The One Pace library appears after the first sync.
 
-Episodes play from releases your own indexers find, so you need indexers set up in Ether: Usenet indexers and a Usenet provider for Usenet, torrent indexers (for example nyaa) and a debrid service for torrents. The plugin ships no torrent links of its own. With **Cached torrents only** turned off, Ether sends uncached torrents to your debrid service and answers "preparing" until they are ready.
+Episodes play from releases your own indexers find, so you need indexers set up in Ether: Usenet indexers and a Usenet provider for Usenet, torrent indexers (for example nyaa) and a debrid service for torrents. The plugin ships no torrent links of its own. With **Cached torrents only** turned off, Ether sends uncached torrents to your debrid service and answers "preparing" until they are ready. With Ether 0.3.23 or later, the plugin knows when no debrid service is enabled: it then skips torrents, so plays come from Usenet and no torrent is opened in vain.
 
 ## Settings
 

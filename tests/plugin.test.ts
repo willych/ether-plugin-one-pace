@@ -529,10 +529,11 @@ test("first play of an arc waits for one search, then plays from Usenet and torr
   assert.equal(torrent.release.torrentRef, TORRENT.torrentRef);
 
   // Another episode of the same arc resolves at once from the cached search.
-  const searches = calls.length;
+  const indexerWork = () => calls.filter((q) => q.kind === "indexer_search" || q.kind === "release_files").length;
+  const searches = indexerWork();
   const ep1 = resolve(episode(1, 1));
   assert.equal(ep1.status, 200);
-  assert.equal(calls.length, searches);
+  assert.equal(indexerWork(), searches);
   // Episode 1 has its own post; either NZB is fine, the bundle is listed first.
   assert.ok([BUNDLE.nzbUrl, SINGLE.nzbUrl].includes(ep1.body.sources[0].release.nzbUrl));
 });
@@ -772,6 +773,50 @@ test("every Play from choice plays Usenet sources from NZBs and debrid sources f
       }
     }
   }
+});
+
+/** Ether 0.3.23's debrid policy, with whatever else the test's source mock answers. */
+function withDebrid(enabled: boolean, cachedOnly = false) {
+  const inner = releaseFiles;
+  releaseFiles = (q) => (q.kind === "debrid" ? { enabled, cachedOnly } : inner(q));
+}
+
+test("without a debrid service, torrents are neither listed nor played", () => {
+  const torrentBundle = { title: "[One Pace][1-7] Romance Dawn [720p]", torrentRef: "ref-720", indexerId: "9" };
+  const calls = indexers(
+    { "One Pace Romance Dawn": [BUNDLE, TORRENT, torrentBundle] },
+    { [BUNDLE.nzbUrl]: [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2 }] },
+  );
+  withDebrid(false);
+  settings = {};
+  const ep = episode(1, 2);
+  assert.deepEqual(play(ep).body.sources.map((s: any) => s.id), ["usenet-standard"]);
+  // Only the NZB was opened; no torrent listing spent an indexer request.
+  assert.ok(calls.filter((q) => q.kind === "release_files").every((q) => q.candidate.nzbUrl));
+  // Debrid first still plays Usenet, since torrents can't play.
+  settings = { sources: "always_cached" };
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["usenet-standard"]);
+  // A ticket pinned to the torrent source says why.
+  const pinned = resolve(ep, { source: "standard" });
+  assert.equal(pinned.status, 502);
+  assert.equal(pinned.body.error.code, "no_debrid");
+});
+
+test("with only torrent indexers and no debrid service, plays fail at once without a search", () => {
+  indexers({});
+  const searches = withIndexers(["torznab"]);
+  withDebrid(false);
+  const res = resolve(episode(1, 2));
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error.code, "no_indexers");
+  assert.equal(searches.length, 0);
+});
+
+test("with a debrid service, torrents play as before", () => {
+  indexers({ "One Pace Romance Dawn": [BUNDLE, TORRENT] }, { [BUNDLE.nzbUrl]: [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2 }] });
+  withDebrid(true);
+  settings = {};
+  assert.deepEqual(play(episode(1, 2)).body.sources.map((s: any) => s.id), ["usenet-standard", "standard"]);
 });
 
 test("torrents first, and a ticket pinned to the Usenet source", () => {

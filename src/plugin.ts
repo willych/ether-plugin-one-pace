@@ -1573,7 +1573,7 @@ function discoverReleases(arc: number): SearchCache {
   // Once every episode version has an exact match of each kind the owner can
   // search (a release titled with its CRC32, or One Pace's own torrent with
   // its file known), the remaining queries would only spend indexer requests.
-  const have = indexerKinds();
+  const have = playableKinds();
   const wantKinds = (["usenet", "torrent"] as ReleaseKind[]).filter((k) => !have || have[k]);
   const exactFor = (c: Record<string, any>, f: StoredFile): boolean => {
     const kind = kindOf(c) as ReleaseKind;
@@ -1628,7 +1628,8 @@ function discoverReleases(arc: number): SearchCache {
       bundles[kind].push(c);
     }
   }
-  for (const kind of ["usenet", "torrent"] as ReleaseKind[]) {
+  // Releases of a kind the owner can't play (torrents without debrid) aren't opened.
+  for (const kind of wantKinds) {
     for (const c of pickListings(bundles[kind], arcHasExtended)) {
       try {
         const r = ether.sources.resolve({ kind: "release_files", candidate: c });
@@ -1693,6 +1694,31 @@ function indexerKinds(): Record<ReleaseKind, boolean> | undefined {
   }
 }
 
+/**
+ * Whether the owner has a debrid service enabled, from Ether 0.3.23's
+ * `sources.resolve({kind: "debrid"})`. Torrents only play through debrid.
+ * Undefined when Ether can't say (0.3.22 and earlier), so torrents stay in.
+ */
+function debridEnabled(): boolean | undefined {
+  try {
+    const r = ether.sources.resolve({ kind: "debrid" });
+    return typeof r?.enabled === "boolean" ? r.enabled : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Which kinds of release the owner can play: Usenet with a Usenet indexer,
+ * torrents with a torrent indexer and a debrid service. Undefined when Ether
+ * can say neither.
+ */
+function playableKinds(debrid = debridEnabled()): Record<ReleaseKind, boolean> | undefined {
+  const ix = indexerKinds();
+  if (!ix && debrid === undefined) return undefined;
+  return { usenet: ix ? ix.usenet : true, torrent: (ix ? ix.torrent : true) && debrid !== false };
+}
+
 /** The resolver preparation job: Ether hands back the original resolve body. */
 function searchJob(body: any): Res {
   const arc = arcOf(body.item);
@@ -1734,11 +1760,16 @@ function resolve(req: Req, body: any): Res {
   // sees "not available" for a 404 (which Ether also remembers for the
   // item), "temporarily unavailable" for other errors, and "being prepared"
   // for a play still pending after 25 s.
+  // Torrents only play through the owner's debrid service.
+  const debrid = debridEnabled();
+  if (debrid === false) {
+    kinds = kinds.filter((k) => k !== "torrent");
+    if (!kinds.length) return fail(502, "no_debrid", "No debrid service is enabled in Ether, so torrents can't play.");
+  }
   if (kinds.length && !searchCache(arc)) {
-    const have = indexerKinds();
+    const have = playableKinds(debrid);
     if (have && !kinds.some((k) => have[k])) {
-      const what = kinds.map((k) => KIND_LABEL[k]).join(" or ");
-      return fail(502, "no_indexers", `No ${what} indexers are enabled in Ether, and this plugin plays only from your indexers' releases.`);
+      return fail(502, "no_indexers", "Nothing to search: plays need a Usenet indexer, or a torrent indexer and a debrid service, enabled in Ether.");
     }
     const askedKey = `search3:asked:${arc}`;
     const asked = kvGet<number>(askedKey);

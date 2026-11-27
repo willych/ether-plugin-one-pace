@@ -12,9 +12,11 @@ permissions:
   contents: write
 
 env:
-  # Packs with the latest Ether; also checked with the release the
-  # ether-plugins marketplace uses (MARKETPLACE_ETHER).
+  # Packs with the oldest Ether the plugin supports, so a release matches a
+  # local build of the same commit byte for byte; also checked with the
+  # latest Ether and with the release the ether-plugins marketplace uses.
   ETHER_VERSION: "0.3.22"
+  LATEST_ETHER: "0.3.23"
   MARKETPLACE_ETHER: "0.3.21"
   PLUGIN_ID: com.willych.onepace.catalogue
   # The oldest Ether this plugin is tested on (`ether plugin publish` writes 0.3.14).
@@ -38,7 +40,7 @@ jobs:
       - name: Download the Ether CLIs
         run: |
           # Outside the plugin folder, so the package holds only the sources.
-          for v in "$ETHER_VERSION" "$MARKETPLACE_ETHER"; do
+          for v in "$ETHER_VERSION" "$LATEST_ETHER" "$MARKETPLACE_ETHER"; do
             base="https://github.com/braedonsaunders/ether/releases/download/v$v"
             dir="$RUNNER_TEMP/ether-$v"
             mkdir -p "$dir"
@@ -47,11 +49,14 @@ jobs:
             (cd "$dir" && grep ' ether-linux-amd64$' checksums.txt | sha256sum -c - && chmod +x ether-linux-amd64)
           done
           echo "ETHER=$RUNNER_TEMP/ether-$ETHER_VERSION/ether-linux-amd64" >> "$GITHUB_ENV"
+          echo "ETHER_LATEST=$RUNNER_TEMP/ether-$LATEST_ETHER/ether-linux-amd64" >> "$GITHUB_ENV"
           echo "ETHER_MARKETPLACE=$RUNNER_TEMP/ether-$MARKETPLACE_ETHER/ether-linux-amd64" >> "$GITHUB_ENV"
       - name: Check, test and pack
         run: |
           "$ETHER" plugin check .
           "$ETHER" plugin test .
+          "$ETHER_LATEST" plugin check .
+          "$ETHER_LATEST" plugin test .
           "$ETHER_MARKETPLACE" plugin check .
           "$ETHER" plugin pack -o "${PLUGIN_ID}-${VERSION}.etherpkg" .
           sha256sum "${PLUGIN_ID}-${VERSION}.etherpkg"
