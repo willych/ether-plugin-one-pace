@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.0.3
+
+### Changed
+
+- **Torrents come from your own indexers.** Episodes now play only from releases your indexers find, the way any title plays in Ether. The first play of an arc searches your indexers once for Usenet and torrent releases together. One Pace's own torrents are recognised by name (or info hash) and the episode's file is picked inside them, as before. You need a torrent indexer (for example nyaa) for torrents.
+- The plugin no longer ships torrent info hashes or builds magnet links. Its file lists are keyed by torrent name, and episodes' details in Ether carry no torrent hashes or links.
+- With no Usenet or torrent indexer enabled, plays fail at once instead of searching.
+- **Quicker syncs.** A sync with nothing new answers at once instead of building the whole library again (about 4 seconds before).
+- **Fewer indexer requests.** An arc's search stops once every episode has an exact match of each kind your indexers can return, instead of always running every query.
+- A play reads only what's stored, so it never waits for the catalogue to be read again.
+- Searches store only the files of a release that could be the arc's episodes, so the plugin keeps less data.
+- Each search logs what every indexer returned, under **Plugins › One Pace**.
+
+### New
+
+- **Follow Ether's source order.** **Play from** has a new option, `Follow Ether's source order`, now the default: Ether orders an episode's Usenet and torrent releases by its own **Which source goes first** setting, which with **Start fastest** puts the one with the lower measured start time first. The preferred version still comes first.
+- **Play from** has Ether's source order choices: `Follow Ether's source order`, `Usenet first`, `Debrid first`, `Always Usenet` and `Always cached debrid`. `Always Usenet` and `Always cached debrid` put every release of that kind first, even ahead of the preferred version from the other kind; `Always cached debrid` plays only torrents your debrid service already has cached. Ether falls back to the other kind in every choice.
+
+### Upgrading from 1.0.2 or earlier
+
+- Without a torrent indexer, plays come only from Usenet.
+- If you never changed **Play from**, it becomes `Follow Ether's source order`. `Usenet, then torrents` and `Torrents, then Usenet` become `Usenet first` and `Debrid first`; `Usenet only` and `Torrents only` are gone, and become `Always Usenet` and `Always cached debrid`, which fall back to the other kind.
+- Each arc is searched again at its first play after the update, now for torrents as well.
+
 ## 1.0.2
 
 ### Changed

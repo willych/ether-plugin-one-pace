@@ -5,8 +5,12 @@
       "kind": "select",
       "label": "$t:sources",
       "hint": "$t:sources_hint",
-      "default": "usenet_first",
+      "default": "ether_order",
       "options": [
+        {
+          "value": "ether_order",
+          "label": "$t:sources_ether_order"
+        },
         {
           "value": "usenet_first",
           "label": "$t:sources_usenet_first"
@@ -16,12 +20,12 @@
           "label": "$t:sources_torrent_first"
         },
         {
-          "value": "usenet",
-          "label": "$t:sources_usenet"
+          "value": "always_usenet",
+          "label": "$t:sources_always_usenet"
         },
         {
-          "value": "torrent",
-          "label": "$t:sources_torrent"
+          "value": "always_cached",
+          "label": "$t:sources_always_cached"
         }
       ]
     },

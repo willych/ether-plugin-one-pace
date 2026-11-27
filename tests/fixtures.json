@@ -1,7 +1,7 @@
 {
   "cases": [
     {
-      "name": "a ticket pinned to the torrent source picks the file inside the arc bundle",
+      "name": "a ticket pinned to the torrent source waits for the release search",
       "method": "POST",
       "path": "/ether/v1/kinds/onepace/resolve",
       "body": {
@@ -17,11 +17,10 @@
               {
                 "variant": "standard",
                 "crc32": "A465972A",
-                "infoHash": "cdab4a928dbbff643bbe5531f216eb36a60c85af",
-                "magnet": "magnet:?xt=urn:btih:cdab4a928dbbff643bbe5531f216eb36a60c85af",
                 "bundle": true,
                 "durationSec": 1394,
-                "file": "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv"
+                "file": "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv",
+                "release": "[One Pace][1-7] Romance Dawn [1080p]"
               }
             ]
           }
@@ -30,25 +29,13 @@
       },
       "wantStatus": 200,
       "wantFields": {
-        "ttlSec": 900,
-        "sources": [
-          {
-            "id": "standard",
-            "label": "One Pace standard",
-            "pattern": "release",
-            "mime": "video/x-matroska",
-            "release": {
-              "magnet": "magnet:?xt=urn:btih:cdab4a928dbbff643bbe5531f216eb36a60c85af",
-              "infoHash": "cdab4a928dbbff643bbe5531f216eb36a60c85af",
-              "file": "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv"
-            },
-            "durationSec": 1394
-          }
-        ]
+        "pending": true,
+        "retryInMs": 3000,
+        "job": "/ether/job/search"
       }
     },
     {
-      "name": "the first play of an arc waits for the Usenet search job",
+      "name": "the first play of an arc waits for the release search job",
       "method": "POST",
       "path": "/ether/v1/kinds/onepace/resolve",
       "body": {
@@ -62,15 +49,11 @@
               {
                 "variant": "extended",
                 "crc32": "11111111",
-                "infoHash": "1111111111111111111111111111111111111111",
-                "magnet": "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
                 "bundle": false
               },
               {
                 "variant": "standard",
                 "crc32": "F15AFDE0",
-                "infoHash": "2222222222222222222222222222222222222222",
-                "magnet": "magnet:?xt=urn:btih:2222222222222222222222222222222222222222",
                 "bundle": false
               }
             ],
@@ -82,7 +65,7 @@
       "wantFields": {
         "pending": true,
         "retryInMs": 3000,
-        "job": "/ether/job/usenet"
+        "job": "/ether/job/search"
       }
     },
     {
@@ -102,9 +85,9 @@
       "wantStatus": 502
     },
     {
-      "name": "the Usenet job stops at the network boundary offline",
+      "name": "the release search job stops at the network boundary offline",
       "method": "POST",
-      "path": "/ether/job/usenet",
+      "path": "/ether/job/search",
       "body": {
         "libraryKey": "onepace",
         "item": {
@@ -116,15 +99,11 @@
               {
                 "variant": "extended",
                 "crc32": "11111111",
-                "infoHash": "1111111111111111111111111111111111111111",
-                "magnet": "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
                 "bundle": false
               },
               {
                 "variant": "standard",
                 "crc32": "F15AFDE0",
-                "infoHash": "2222222222222222222222222222222222222222",
-                "magnet": "magnet:?xt=urn:btih:2222222222222222222222222222222222222222",
                 "bundle": false
               }
             ],

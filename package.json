@@ -1,6 +1,6 @@
 {
   "name": "ether-plugin-one-pace",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "One Pace is a fan edit of One Piece that isn't listed on TMDB or TheTVDB. This Ether plugin adds it as a library of arcs and episodes from the OnePacerr API, played through your providers.",
   "type": "module",

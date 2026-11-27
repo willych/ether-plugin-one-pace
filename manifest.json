@@ -1,7 +1,7 @@
 {
   "id": "com.willych.onepace.catalogue",
   "name": "One Pace",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "One Pace, the One Piece fan edit missing from TMDB and TheTVDB, as a library of arcs and episodes, played through your providers.",
   "ether": {
     "protocol": 1,

@@ -2,19 +2,19 @@
 //
 // A content plugin with one pull-synced library: the One Pace show, its arcs
 // as seasons (arc 0 is Specials), and their episodes. Metadata comes from the
-// OnePacerr API (https://onepacerr.com/api/v1/docs). Episodes play from One
-// Pace's own torrents: resolve hands Ether a `release` (magnet + the episode's
-// file inside an arc bundle) and Ether's debrid pipeline opens it.
+// OnePacerr API (https://onepacerr.com/api/v1/docs). Episodes play from
+// releases the owner's own indexers find (Usenet or torrents), through
+// Ether's usual pipeline; the plugin ships no torrent hashes or links.
 //
 // The plugin's only outbound requests go to onepacerr.com. New arcs and
 // episodes reach the library from its API on the catalogue schedule.
 //
 // Bundle torrents hold a whole arc, so each episode needs its file name. The
-// API gives each file's CRC32 (which One Pace puts in its file names), info
-// hash and magnet, but not the name. A torrent file list shipped with the
-// plugin (data/filelists.json) names the files of bundles known at release;
-// for anything newer, Ether's `release_files` query lists the torrent at play
-// time and the file is matched on the API's CRC32.
+// API gives each file's CRC32 (which One Pace puts in its file names) and its
+// torrent's name, but not the file's name. A file list shipped with the
+// plugin (data/filelists.json, keyed by torrent name) names the files of
+// torrents known at release; for anything else, Ether's `release_files`
+// query lists the release and the file is matched on the API's CRC32.
 //
 // Each poster set's file list also ships with the plugin (data/posters.json).
 // Both are refreshed before a release with scripts/update-data.mjs.
@@ -179,8 +179,11 @@ type NamedFile = { name: string; crc?: string };
 type StoredFile = {
   variant: Variant;
   crc32: string;
-  infoHash: string;
-  magnet: string;
+  // The name of the torrent One Pace released the file in, and its info hash
+  // from the API: used only to recognise that torrent among the owner's
+  // indexer results, never to play it.
+  release?: string;
+  infoHash?: string;
   bundle: boolean;
   durationSec?: number;
   file?: string;
@@ -209,6 +212,7 @@ type StoredArc = {
   released?: number;
 };
 type StoredShow = {
+  format?: number;
   lastUpdate: string;
   checkedAt: number;
   title: string;
@@ -376,6 +380,17 @@ function hashOfMagnet(magnet: string): string {
   return m ? m[1].toLowerCase() : "";
 }
 
+/** A torrent's name, from the magnet the API lists it with. */
+function releaseName(magnet: string): string {
+  const m = /[?&]dn=([^&]*)/.exec(magnet);
+  if (!m) return "";
+  try {
+    return decodeURIComponent(m[1].replace(/\+/g, " ")).trim();
+  } catch {
+    return "";
+  }
+}
+
 function basename(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] || path;
@@ -389,14 +404,14 @@ function crcInName(name: string, crc: string): boolean {
 // ---------- catalogue loading ----------
 
 /**
- * Torrent info hash -> the files inside it, from the list shipped with the
+ * Torrent name -> the files inside it, from the list shipped with the
  * plugin. Torrents it doesn't know fall back to release_files at play time.
  */
 function loadFileNames(): Record<string, NamedFile[]> {
   const files: Record<string, NamedFile[]> = {};
-  for (const [hash, list] of Object.entries(bundledFiles?.files || {})) {
-    if (!/^[0-9a-f]{40}$/.test(hash)) continue;
-    files[hash] = list.filter((f) => f[0]).map(([name, crc]) => (crc ? { name, crc: crc.toUpperCase() } : { name }));
+  for (const [name, list] of Object.entries(bundledFiles?.files || {})) {
+    if (!name) continue;
+    files[name] = list.filter((f) => f[0]).map(([file, crc]) => (crc ? { name: file, crc: crc.toUpperCase() } : { name: file }));
   }
   return files;
 }
@@ -431,18 +446,17 @@ function storeFile(variant: Variant, f: ApiFile | undefined, names: Record<strin
   if (!f || f.outdated) return undefined;
   const magnet = text(f.magnetURI);
   const infoHash = (text(f.hash) || hashOfMagnet(magnet)).toLowerCase();
-  if (!/^[0-9a-f]{40}$/.test(infoHash)) return undefined;
+  const release = releaseName(magnet);
   const crc32 = (text(f.CRC32_inFileName) || text(f.CRC32)).toUpperCase();
-  const out: StoredFile = {
-    variant,
-    crc32,
-    infoHash,
-    magnet: magnet || `magnet:?xt=urn:btih:${infoHash}`,
-    bundle: !!f.partOfBundle,
-  };
+  // A file is listed when it can be recognised in the owner's indexer
+  // results: by its torrent, or by the CRC32 in its file name.
+  if (!/^[0-9a-f]{40}$/.test(infoHash) && !release && !crc32) return undefined;
+  const out: StoredFile = { variant, crc32, bundle: !!f.partOfBundle };
+  if (release) out.release = release;
+  if (/^[0-9a-f]{40}$/.test(infoHash)) out.infoHash = infoHash;
   if (typeof f.duration === "number" && f.duration > 0) out.durationSec = Math.round(f.duration);
   const crcs = [crc32, text(f.CRC32).toUpperCase()].filter(Boolean);
-  const file = (names[infoHash] || []).find((n) => crcs.some((c) => n.crc === c || crcInName(n.name, c)));
+  const file = (names[release] || []).find((n) => crcs.some((c) => n.crc === c || crcInName(n.name, c)));
   if (file) out.file = file.name;
   return out;
 }
@@ -500,6 +514,7 @@ function refresh(previous: StoredShow | undefined): StoredShow {
     }
   }
   const show: StoredShow = {
+    format: STORE_FORMAT,
     lastUpdate: text(meta.lastUpdate),
     checkedAt: Date.now(),
     title: text(meta.title) || "One Pace",
@@ -561,9 +576,19 @@ function apiChanged(stored: StoredShow): boolean {
   return !!value && value !== stored.lastUpdate;
 }
 
+// 2 (1.0.3): files carry their torrent's name. A catalogue stored by an
+// earlier version is read again once, whatever the schedule.
+const STORE_FORMAT = 2;
+
 function loadShow(): StoredShow {
   const stored = kvGet<StoredShow>("show");
-  if (stored && catalogueFresh(stored.checkedAt) && !apiChanged(stored)) return stored;
+  if (stored && (stored.format || 1) < STORE_FORMAT) {
+    try {
+      ether.kv.delete(GATE_PREFIX + etagOf(`${API}/metadata`));
+    } catch {
+      /* nothing recorded */
+    }
+  } else if (stored && catalogueFresh(stored.checkedAt) && !apiChanged(stored)) return stored;
   try {
     return refresh(stored);
   } catch (e) {
@@ -803,6 +828,10 @@ type StillsStore = {
 
 const STILLS_KEY = "animestills";
 let stillsDeadline = 0;
+// Set when this request left anime still lookups for later (time ran out, or
+// Ether hasn't stored One Piece yet): the change feed then can't reuse its
+// last answer, since the next sync may find more stills.
+let stillsIncomplete = false;
 
 function loadStills(): StillsStore {
   const st = kvGet<StillsStore>(STILLS_KEY);
@@ -850,9 +879,15 @@ function lookUpStills(numbers: number[]): void {
   let changed = false;
   try {
     // Until Ether has stored One Piece (this asks it to load), nothing is a miss.
-    if (!seasonExists(1)) return;
+    if (!seasonExists(1)) {
+      stillsIncomplete = true;
+      return;
+    }
     for (const n of todo) {
-      if (Date.now() > stillsDeadline) break;
+      if (Date.now() > stillsDeadline) {
+        stillsIncomplete = true;
+        break;
+      }
       const below = known.filter(([k]) => k <= n).pop();
       let hit: [number, string] | undefined;
       // Move forward a season at a time until the episode turns up or the
@@ -956,9 +991,19 @@ function arcEpisodeItems(req: Req, arc: number, episodes: StoredEpisode[]): Reco
       lookUpStills(todo);
       if (JSON.stringify(loadStills()) === before) break;
     }
+    if (Date.now() > stillsDeadline && stillsToLookUp(episodes).length) stillsIncomplete = true;
     st = loadStills();
   }
   return episodes.map((e) => episodeItem(arc, e, episodeImage(order, posters, arc, e, st)));
+}
+
+/** What an episode's hints say about a file: its version, CRC32 and name, never its torrent. */
+function hintFile(f: StoredFile): Record<string, unknown> {
+  const out: Record<string, unknown> = { variant: f.variant, crc32: f.crc32, bundle: f.bundle };
+  if (f.release) out.release = f.release;
+  if (f.durationSec) out.durationSec = f.durationSec;
+  if (f.file) out.file = f.file;
+  return out;
 }
 
 function episodeItem(arc: number, e: StoredEpisode, still?: string): Record<string, any> {
@@ -977,7 +1022,7 @@ function episodeItem(arc: number, e: StoredEpisode, still?: string): Record<stri
     summary: e.summary,
     playable: e.files.length > 0,
     fields,
-    hints: { arc, episode: e.episode, files: e.files },
+    hints: { arc, episode: e.episode, files: e.files.map(hintFile) },
   };
   if (e.released !== undefined) {
     item.released = e.released;
@@ -1096,14 +1141,68 @@ function keepSnapshot(token: string, etags: Record<string, string>): void {
   kvPut(SNAPSHOTS_KEY, tokens);
 }
 
+// The change feed's last answer, and what it was built from.
+const FEED_KEY = "feedcache";
+type FeedCache = { inputs: string; token: string };
+
+/**
+ * Everything the library's items are built from: the stored catalogue (which
+ * changes whenever OnePacerr is read), the settings, the anime stills found,
+ * the shipped lists and the item format. The day is in it too, so stills that
+ * weren't found are looked up again daily.
+ */
+function feedInputs(req: Req): string {
+  let stills = "";
+  try {
+    stills = String(ether.kv.get(STILLS_KEY) ?? "");
+  } catch {
+    /* none */
+  }
+  let show = "";
+  try {
+    show = String(ether.kv.get("show") ?? "");
+  } catch {
+    /* none */
+  }
+  return etagOf([
+    ITEMS_VERSION,
+    settings(req),
+    show,
+    stills,
+    bundledFiles?.at || "",
+    bundledPosters?.at || "",
+    Math.floor(Date.now() / DAY_MS),
+  ]);
+}
+
 function changes(req: Req, body: any): Res {
   const limit = Math.max(1, Math.min(500, Number(body.limit) || 500));
+  const cursor = text(body.cursor);
+  // A sync with nothing new is most syncs. When nothing the items are built
+  // from has changed since the last answer, that answer still holds: reply
+  // without building the library again.
+  loadShow();
+  const cached = kvGet<FeedCache>(FEED_KEY);
+  if (cached && cached.inputs === feedInputs(req) && kvGet(snapshotKey(cached.token))) {
+    if (!cursor || cursor === `v1.${cached.token}`) {
+      return ok({ upserts: [], deletes: [], nextCursor: `v1.${cached.token}`, complete: true });
+    }
+  }
+  stillsIncomplete = false;
   const items = allItems(req);
   const etags: Record<string, string> = {};
   for (const it of items) etags[it.id] = it.etag;
   const token = etagOf(etags);
   keepSnapshot(token, etags);
-  const cursor = text(body.cursor);
+  if (stillsIncomplete) {
+    try {
+      ether.kv.delete(FEED_KEY);
+    } catch {
+      /* none */
+    }
+  } else {
+    kvPut(FEED_KEY, { inputs: feedInputs(req), token });
+  }
   // The first call after a walk: where Ether starts from.
   if (!cursor) return ok({ upserts: [], deletes: [], nextCursor: `v1.${token}`, complete: true });
   // v1.<base>, or v1.<base>.<offset>.<target> part way through a long answer.
@@ -1123,105 +1222,59 @@ function changes(req: Req, body: any): Res {
 }
 
 // ---------- playback ----------
-
-type ReleaseFile = { index: number; path: string; size?: number };
-
-/**
- * Finds an episode's file inside a bundle torrent with Ether's release_files
- * query, by the CRC32 in its name. File lists are kept in KV per torrent.
- */
-function findInRelease(f: StoredFile, allowLookup: boolean): { file?: string; fileIndex?: number } | undefined {
-  const key = `release:${f.infoHash}`;
-  let files = kvGet<ReleaseFile[]>(key);
-  // A torrent's file list never changes: kept for good once known, and
-  // asked for at most once a day until then. A saved list is used even when
-  // this play may not spend time asking.
-  if (!files) {
-    if (!allowLookup) return undefined;
-    if (!dailyGate(key, true)) return undefined;
-    try {
-      const candidates = ether.sources.resolve({ kind: "release_files", infoHash: f.infoHash, magnet: f.magnet });
-      const list = Array.isArray(candidates) ? candidates : candidates?.candidates || [];
-      files = (list[0]?.files || []).map((x: any) => ({ index: Number(x.index), path: text(x.path), size: x.size }));
-      if (files && files.length) {
-        kvPut(key, files);
-        dailyDone(key);
-      }
-    } catch (e) {
-      ether.log(`One Pace: could not list files of ${f.infoHash}: ` + String((e as Error).message || e));
-      return undefined;
-    }
-  }
-  const hit = (files || []).find((x) => crcInName(basename(x.path), f.crc32));
-  return hit ? { file: basename(hit.path), fileIndex: hit.index } : undefined;
-}
-
-function sourceFor(f: StoredFile, allowLookup: boolean): Record<string, any> | undefined {
-  const release: Record<string, unknown> = { magnet: f.magnet, infoHash: f.infoHash };
-  if (f.bundle) {
-    if (f.file) {
-      release.file = f.file;
-    } else {
-      const found = findInRelease(f, allowLookup);
-      if (!found) return undefined;
-      if (found.file) release.file = found.file;
-      else release.fileIndex = found.fileIndex;
-    }
-  } else if (f.file) {
-    release.file = f.file;
-  }
-  const name = text(release.file).toLowerCase();
-  const source: Record<string, any> = {
-    id: f.variant,
-    label: `One Pace ${VARIANT_LABEL[f.variant].toLowerCase()}`,
-    pattern: "release",
-    mime: name.endsWith(".mp4") || name.endsWith(".m4v") ? "video/mp4" : "video/x-matroska",
-    release,
-  };
-  if (f.durationSec) source.durationSec = f.durationSec;
-  return source;
-}
-
-// ---------- Usenet ----------
 //
-// One Pace posts no NZBs itself, so releases are found with the owner's
-// indexers (Ether's indexer_search). That search is too slow for the 5 s
-// resolve budget, so the first play of an arc answers "pending" and starts
-// the preparation job /ether/job/usenet, which searches once for the whole
-// arc and keeps what it finds in KV. Later plays of any episode in the arc
-// read that cache and resolve at once.
+// Episodes play from releases the owner's own indexers find, the way any
+// title plays in Ether: the plugin ships no torrent hashes or links. Indexer
+// search is too slow for the 5 s resolve budget, so the first play of an arc
+// answers "pending" and starts the preparation job /ether/job/search, which
+// searches once for the whole arc (Usenet and torrent results alike) and
+// keeps what matches in KV. Later plays of any episode in the arc read that
+// and resolve at once.
 //
-// An NZB matches an episode when its title or one of its files (or a file
-// inside a posted archive) carries the episode's CRC32 as "[ABCD1234]", or
-// is named exactly like the episode's torrent file.
+// A result matches an episode version when:
+// - it is the torrent One Pace released the file in, by name (OnePacerr gives
+//   each file's torrent name) or info hash. The episode's file inside it is
+//   named by the file list shipped with the plugin (data/filelists.json,
+//   keyed by torrent name), or found by its CRC32 in a listing;
+// - its title, or one of its files (or a file inside a posted archive),
+//   carries the episode's CRC32 as "[ABCD1234]" or is named exactly like the
+//   episode's file;
+// - failing that, it's named like One Pace's files, "<arc title> <episode>"
+//   (Usenet posts often carry older encodes whose CRC32 the API no longer lists).
 
-type SourceMode = "usenet_first" | "torrent_first" | "usenet" | "torrent";
-type NzbFile = { index: number; path: string; size?: number; sizeApproximate?: boolean; members?: Array<{ path: string }> };
-type FoundNzb = { candidate: Record<string, any>; title: string; files?: NzbFile[] };
-type UsenetCache = { at: number; nzbs: FoundNzb[]; error?: string };
+// "Play from": Follow Ether's source order, or one of Ether's own choices:
+// Usenet first, Debrid first (torrents play through the owner's debrid
+// service), Always Usenet and Always cached debrid.
+type SourceMode = "ether_order" | "usenet_first" | "torrent_first" | "always_usenet" | "always_cached";
+const SOURCE_MODES: SourceMode[] = ["ether_order", "usenet_first", "torrent_first", "always_usenet", "always_cached"];
+// Choices of 1.0.2 and earlier ("Usenet only", "Torrents only"), and
+// "fastest" from 1.0.3 development builds.
+const OLD_SOURCE_MODES: Record<string, SourceMode> = { usenet: "always_usenet", torrent: "always_cached", fastest: "ether_order" };
+type ReleaseKind = "usenet" | "torrent";
+type ReleaseFile = { index: number; path: string; size?: number; sizeApproximate?: boolean; members?: Array<{ path: string }> };
+type FoundRelease = { kind: ReleaseKind; candidate: Record<string, any>; title: string; files?: ReleaseFile[] };
+type SearchCache = { at: number; found: FoundRelease[]; error?: string };
 
-// A search that has not produced a cache entry after this long is given up
-// on for this play, so a slow, stuck or refused job never blocks torrents.
-// With torrents allowed, a play waits this long for the search and then goes
-// on with torrents. "Usenet only" keeps answering pending while the search
-// runs: after 25 s Ether tells the viewer the episode is being prepared, and
-// the next play uses what the search found.
-const USENET_WAIT_MS = 18 * 1000;
-// A search with no result after this long has stopped; it runs again the next day.
-const USENET_GIVE_UP_MS = 10 * 60 * 1000;
-// release_files fetches the NZB through its indexer, which counts against
-// the indexer's API limit; only this many bundles are opened per arc.
-const MAX_NZB_LISTINGS = 4;
+// A search that has not produced a result after this long has stopped; it
+// runs again the next day. Until then plays stay pending: after 25 s Ether
+// tells the viewer the episode is being prepared, and the next play uses
+// what the search found.
+const SEARCH_GIVE_UP_MS = 10 * 60 * 1000;
+// release_files may fetch an NZB or torrent through its indexer, which counts
+// against the indexer's API limit; only this many bundles of each kind are
+// opened per arc.
+const MAX_LISTINGS = 4;
 const MAX_QUERIES = 3;
 
 function sourceMode(req: Req): SourceMode {
   const v = text(settings(req).sources);
-  return v === "torrent_first" || v === "usenet" || v === "torrent" ? v : "usenet_first";
+  if ((SOURCE_MODES as string[]).includes(v)) return v as SourceMode;
+  return OLD_SOURCE_MODES[v] || "ether_order";
 }
 
-// "usenet2:" (1.7.0): earlier versions skipped posts titled without "One Pace"
-// and older encodes, so their per-arc results are searched again once.
-const usenetKey = (arc: number) => `usenet2:arc:${arc}`;
+// "search3:" (1.0.3): one search for Usenet and torrents. Earlier versions
+// kept Usenet-only results under "usenet2:".
+const searchKey = (arc: number) => `search3:arc:${arc}`;
 
 /**
  * An indexer result's NZB reference. Ether 0.3.22 and later give an opaque
@@ -1233,16 +1286,40 @@ function nzbRefOf(c: Record<string, any> | undefined): string {
   return typeof c?.nzbUrl === "string" ? c.nzbUrl : "";
 }
 
-/** The release a Usenet source plays: the NZB reference, and the candidate so Ether grabs it through its indexer. */
-function nzbRelease(c: Record<string, any>): Record<string, unknown> {
+const HASH_RE = /^[0-9a-f]{40}$/;
+
+/** An indexer result's torrent: its info hash, magnet, or the reference Ether resolves through the indexer. */
+function torrentOf(c: Record<string, any> | undefined): string {
+  const h = text(c?.infoHash).toLowerCase();
+  if (HASH_RE.test(h)) return h;
+  for (const k of ["magnet", "torrentRef", "torrentUrl"]) if (typeof c?.[k] === "string" && c[k]) return c[k];
+  return "";
+}
+
+function kindOf(c: Record<string, any>): ReleaseKind | undefined {
+  if (nzbRefOf(c)) return "usenet";
+  if (torrentOf(c)) return "torrent";
+  return undefined;
+}
+
+/** The release a source plays: the indexer result itself, with its NZB reference or torrent. */
+function releaseOf(found: FoundRelease): Record<string, unknown> {
+  const c = found.candidate;
   const release: Record<string, unknown> = { candidate: c };
-  if (typeof c.nzbRef === "string" && c.nzbRef) release.nzbRef = c.nzbRef;
-  else release.nzbUrl = c.nzbUrl;
+  if (found.kind === "usenet") {
+    if (typeof c.nzbRef === "string" && c.nzbRef) release.nzbRef = c.nzbRef;
+    else release.nzbUrl = c.nzbUrl;
+    return release;
+  }
+  const h = text(c.infoHash).toLowerCase();
+  if (HASH_RE.test(h)) release.infoHash = h;
+  if (typeof c.magnet === "string" && c.magnet) release.magnet = c.magnet;
+  if (typeof c.torrentRef === "string" && c.torrentRef) release.torrentRef = c.torrentRef;
   return release;
 }
 
-function usenetCache(arc: number): UsenetCache | undefined {
-  const c = kvGet<UsenetCache>(usenetKey(arc));
+function searchCache(arc: number): SearchCache | undefined {
+  const c = kvGet<SearchCache>(searchKey(arc));
   if (!c) return undefined;
   return Date.now() - c.at < DAY_MS ? c : undefined;
 }
@@ -1261,21 +1338,13 @@ function containsWords(haystack: string, needle: string): boolean {
   return words.length > 0 && words.every((w) => have.has(w));
 }
 
-/** The torrent's display name from its magnet, without bracket tags, e.g. "Romance Dawn" or "Onigashima Paced Full Batch". */
-function magnetName(magnet: string): string {
-  const m = /[?&]dn=([^&]*)/.exec(magnet);
-  if (!m) return "";
-  let dn = "";
-  try {
-    dn = decodeURIComponent(m[1].replace(/\+/g, " "));
-  } catch {
-    return "";
-  }
+/** A torrent name without bracket tags, to search for: "Romance Dawn" or "Onigashima Paced Full Batch". */
+function searchName(release: string): string {
   // Community batches name themselves in a tag: "[Shaved Egghead + Kuma Cut] One Piece - S22E42-E70".
-  const batch = /\[([^\]]*\b(paced|shaved)\b[^\]]*)\]/i.exec(dn);
+  const batch = /\[([^\]]*\b(paced|shaved)\b[^\]]*)\]/i.exec(release);
   if (batch) return batch[1].replace(/[^\w\s'-]+/g, " ").replace(/\s+/g, " ").trim();
   return (
-    dn
+    release
       .replace(/\[[^\]]*\]|\([^)]*\)|\{[^}]*\}/g, " ")
       // Single-episode torrents: "Arlong Park 01 .mkv" names the arc.
       .replace(/\.(mkv|mp4|m4v|avi)\s*$/i, " ")
@@ -1288,8 +1357,6 @@ function magnetName(magnet: string): string {
 /**
  * Which episode a name is for, by One Pace's naming: "<arc title> <episode
  * number>", as in "[One Pace][69-71] Arlong Park 01 [1080p][En Sub][565515E3].mp4".
- * Usenet posts often carry older encodes whose CRC32 the API no longer lists,
- * so this is the fallback when the CRC32 doesn't match.
  */
 type EpisodeRef = { arcTitle: string; episode: number; hasExtended: boolean };
 
@@ -1313,85 +1380,120 @@ function namedVariant(name: string, postTitle: string, ref: EpisodeRef): Variant
   return ref.hasExtended && EXTENDED_RE.test(postTitle) ? "extended" : "standard";
 }
 
-type NzbMatch = { file?: string; fileHint?: string; size?: number; sizeApproximate?: boolean };
+/** Whether a result is the torrent One Pace released this file in: by name, or by info hash. */
+function isOwnTorrent(found: FoundRelease, f: StoredFile): boolean {
+  if (found.kind !== "torrent") return false;
+  const h = text(found.candidate.infoHash).toLowerCase();
+  if (h && f.infoHash && h === f.infoHash) return true;
+  return !!f.release && norm(found.title) === norm(f.release);
+}
 
-/** The file of an NZB that is this episode version: by CRC32 or exact torrent file name, else by name. */
-function matchNzbFile(nzb: FoundNzb, f: StoredFile, ref?: EpisodeRef, exactOnly = false): NzbMatch | undefined {
+type ReleaseMatch = { file?: string; fileHint?: string; size?: number; sizeApproximate?: boolean };
+
+/** Name tests for one episode version: by CRC32 or exact file name, and by One Pace's naming. */
+function nameTests(found: FoundRelease, f: StoredFile, ref?: EpisodeRef, exactOnly = false): [(name: string) => boolean, (name: string) => boolean] {
   const hit = (name: string) => crcInName(basename(name), f.crc32) || (!!f.file && basename(name) === f.file);
-  const named = (name: string) => !exactOnly && !!ref && VIDEO_RE.test(name) && namesEpisode(name, ref) && namedVariant(name, nzb.title, ref) === f.variant;
-  if (!nzb.files) return hit(nzb.title) || named(nzb.title + ".mkv") ? {} : undefined;
+  const named = (name: string) => !exactOnly && !!ref && VIDEO_RE.test(name) && namesEpisode(name, ref) && namedVariant(name, found.title, ref) === f.variant;
+  return [hit, named];
+}
+
+/** Whether one listed file (or a file inside it) could be this episode version. */
+function fileCouldMatch(found: FoundRelease, file: ReleaseFile, f: StoredFile, ref?: EpisodeRef): boolean {
+  const [hit, named] = nameTests(found, f, ref);
+  const test = (name: string) => hit(name) || named(name);
+  return test(file.path) || (file.members || []).some((m) => test(m.path));
+}
+
+/** The file of a release that is this episode version: by CRC32 or exact file name, else by name. */
+function matchFile(found: FoundRelease, f: StoredFile, ref?: EpisodeRef, exactOnly = false): ReleaseMatch | undefined {
+  if (isOwnTorrent(found, f)) {
+    // Its file is known from the shipped list, or the torrent holds only it.
+    if (f.file) return { file: f.file };
+    if (!f.bundle) return {};
+  }
+  const [hit, named] = nameTests(found, f, ref, exactOnly);
+  if (!found.files) return hit(found.title) || named(found.title + ".mkv") ? {} : undefined;
   for (const test of [hit, named]) {
-    for (const x of nzb.files) {
+    for (const x of found.files) {
       if (test(x.path)) return { file: x.path, size: x.size, sizeApproximate: x.sizeApproximate };
       const member = (x.members || []).find((mm) => test(mm.path));
       if (member) return { file: x.path, fileHint: member.path };
     }
   }
-  // A single-file post named for this episode.
-  if ((hit(nzb.title) || named(nzb.title + ".mkv")) && nzb.files.length <= 3) return {};
+  // A single-file release named for this episode.
+  if ((hit(found.title) || named(found.title + ".mkv")) && found.files.length <= 3) return {};
   return undefined;
 }
 
 /** What name matching needs to know about an episode. */
 function episodeRef(arc: number, episode: number | undefined): EpisodeRef | undefined {
   if (episode === undefined) return undefined;
-  const arcInfo = loadShow().arcs.find((a) => a.arc === arc);
-  const e = loadEpisodes(arc).find((x) => x.episode === episode);
+  // Stored data only: a play never waits for the catalogue to be read again.
+  const arcInfo = kvGet<StoredShow>("show")?.arcs.find((a) => a.arc === arc);
+  const e = (kvGet<StoredEpisode[]>(`arc:${arc}`) || []).find((x) => x.episode === episode);
   if (!arcInfo || !e) return undefined;
   return { arcTitle: arcInfo.title, episode, hasExtended: e.files.some((f) => f.variant === "extended") };
 }
 
-function usenetSourcesFor(arc: number, files: StoredFile[], episode?: number): Record<string, any>[] {
-  const cache = usenetCache(arc) || kvGet<UsenetCache>(usenetKey(arc));
+/** The episode's playable sources of one kind from the arc's search, one per version. */
+function sourcesFor(arc: number, files: StoredFile[], episode: number | undefined, kind: ReleaseKind): Record<string, any>[] {
+  const cache = searchCache(arc) || kvGet<SearchCache>(searchKey(arc));
+  const found = (cache?.found || []).filter((x) => x.kind === kind);
   const ref = episodeRef(arc, episode);
   const out: Record<string, any>[] = [];
   for (const f of files) {
-    // A post with the API's CRC32 or exact file name wins over one matched
+    // A release matched by CRC32, file name or torrent wins over one matched
     // only by name (often an older encode), wherever it is in the results.
-    const nzbs = cache?.nzbs || [];
-    let best: { nzb: FoundNzb; m: NzbMatch } | undefined;
+    let best: { found: FoundRelease; m: ReleaseMatch } | undefined;
     for (const exactOnly of [true, false]) {
-      for (const nzb of nzbs) {
-        const m = matchNzbFile(nzb, f, ref, exactOnly);
+      for (const x of found) {
+        const m = matchFile(x, f, ref, exactOnly);
         if (m) {
-          best = { nzb, m };
+          best = { found: x, m };
           break;
         }
       }
       if (best) break;
     }
-    if (best) {
-      const { nzb, m } = best;
-      const release = nzbRelease(nzb.candidate);
-      if (m.file) release.file = m.file;
-      if (m.fileHint) release.fileHint = m.fileHint;
-      const name = (m.fileHint || m.file || f.file || "").toLowerCase();
-      const source: Record<string, any> = {
-        id: `usenet-${f.variant}`,
-        label: `One Pace ${VARIANT_LABEL[f.variant].toLowerCase()}`,
-        pattern: "release",
-        mime: name.endsWith(".mp4") || name.endsWith(".m4v") ? "video/mp4" : "video/x-matroska",
-        release,
-      };
-      if (m.size) source.size = m.size;
-      if (m.size && m.sizeApproximate) source.sizeApproximate = true;
-      if (f.durationSec) source.durationSec = f.durationSec;
-      out.push(source); // one NZB per version
-    }
+    if (!best) continue;
+    const { m } = best;
+    const release = releaseOf(best.found);
+    if (m.file) release.file = m.file;
+    if (m.fileHint) release.fileHint = m.fileHint;
+    const name = (m.fileHint || m.file || f.file || "").toLowerCase();
+    const source: Record<string, any> = {
+      id: kind === "usenet" ? `usenet-${f.variant}` : f.variant,
+      label: `One Pace ${VARIANT_LABEL[f.variant].toLowerCase()}`,
+      pattern: "release",
+      mime: name.endsWith(".mp4") || name.endsWith(".m4v") ? "video/mp4" : "video/x-matroska",
+      release,
+    };
+    if (m.size) source.size = m.size;
+    if (m.size && m.sizeApproximate) source.sizeApproximate = true;
+    if (f.durationSec) source.durationSec = f.durationSec;
+    out.push(source); // one release per version
   }
   return out;
 }
 
 /**
- * Searches TV categories; when that finds no NZB and `widen` is set, searches
- * again without a category (some indexers file One Pace elsewhere).
+ * Searches TV categories; when that finds nothing and `widen` is set,
+ * searches again without a category (some indexers file One Pace elsewhere).
+ * Returns the Usenet and torrent results.
  */
 function searchIndexers(query: string, widen: boolean): Record<string, any>[] {
   const run = (category?: string) => {
     const q: Record<string, unknown> = { kind: "indexer_search", query };
     if (category) q.category = category;
     const r = ether.sources.resolve(q);
-    return (Array.isArray(r) ? r : r?.candidates || []) as Record<string, any>[];
+    const list = (Array.isArray(r) ? r : r?.candidates || []) as Record<string, any>[];
+    // What each indexer answered, for the plugin's log.
+    const count = (k: ReleaseKind) => list.filter((c) => kindOf(c) === k).length;
+    const indexers = Array.isArray(r?.indexers)
+      ? r.indexers.map((x: any) => `${text(x?.indexer) || text(x?.indexerId)} ${text(x?.status)}${typeof x?.results === "number" ? ` ${x.results}` : ""}`).join(", ")
+      : "";
+    ether.log(`One Pace: search "${query}"${category ? ` in ${category}` : ""}: ${count("usenet")} Usenet and ${count("torrent")} torrent results${indexers ? ` (${indexers})` : ""}`);
+    return list;
   };
   let found: Record<string, any>[] = [];
   let error: unknown;
@@ -1401,32 +1503,56 @@ function searchIndexers(query: string, widen: boolean): Record<string, any>[] {
     answered = true;
   } catch (e) {
     error = e;
-    ether.log(`One Pace: Usenet search "${query}" in TV failed: ` + String((e as Error).message || e));
+    ether.log(`One Pace: search "${query}" in TV failed: ` + String((e as Error).message || e));
   }
-  if (widen && !found.some((c) => nzbRefOf(c))) {
+  if (widen && !found.some((c) => kindOf(c))) {
     try {
       found = found.concat(run());
       answered = true;
     } catch (e) {
       error = e;
-      ether.log(`One Pace: Usenet search "${query}" failed: ` + String((e as Error).message || e));
+      ether.log(`One Pace: search "${query}" failed: ` + String((e as Error).message || e));
     }
   }
   // Every search failed (no indexers, all of them down): the arc's search
-  // records the error, so "Usenet only" can say what went wrong.
+  // records the error for the plugin's log.
   if (!answered && error) throw error;
-  return found.filter((c) => nzbRefOf(c));
+  return found.filter((c) => kindOf(c));
+}
+
+/**
+ * The bundles worth listing: 1080p first, then the bigger (more complete)
+ * one. When the arc has extended cuts, half go to extended-cut posts
+ * ("Arlong Park - Extended Cut"), so both versions can be found.
+ */
+function pickListings(bundles: Record<string, any>[], arcHasExtended: boolean): Record<string, any>[] {
+  const sorted = bundles
+    .slice()
+    .sort((a, b) => Number(/1080/.test(text(b.title))) - Number(/1080/.test(text(a.title))) || (Number(b.size) || 0) - (Number(a.size) || 0));
+  const extended = sorted.filter((c) => EXTENDED_RE.test(text(c.title)));
+  const standard = sorted.filter((c) => !EXTENDED_RE.test(text(c.title)));
+  let out = standard.slice(0, MAX_LISTINGS);
+  if (arcHasExtended && extended.length) {
+    const ext = extended.slice(0, MAX_LISTINGS / 2);
+    out = standard.slice(0, MAX_LISTINGS - ext.length).concat(ext);
+    if (out.length < MAX_LISTINGS) out = out.concat(extended.slice(ext.length, ext.length + MAX_LISTINGS - out.length));
+  } else if (out.length < MAX_LISTINGS) {
+    out = out.concat(extended.slice(0, MAX_LISTINGS - out.length));
+  }
+  return out;
 }
 
 /** Searches the owner's indexers for one arc and stores what matches its episodes. */
-function discoverUsenet(arc: number): UsenetCache {
+function discoverReleases(arc: number): SearchCache {
   const show = loadShow();
   const arcInfo = show.arcs.find((a) => a.arc === arc);
   const episodes = loadEpisodes(arc);
   const files = episodes.flatMap((e) => e.files);
   const crcs = files.map((f) => f.crc32).filter(Boolean);
+  const ownNames = new Set(files.map((f) => norm(f.release || "")).filter(Boolean));
+  const ownHashes = new Set(files.map((f) => f.infoHash || "").filter(Boolean));
 
-  // "One Pace Romance Dawn", then the arc's torrent names.
+  // "One Pace Romance Dawn", then the names of the arc's torrents.
   const queries: string[] = [];
   const addQuery = (q: string) => {
     const n = norm(q);
@@ -1434,8 +1560,8 @@ function discoverUsenet(arc: number): UsenetCache {
   };
   if (arcInfo) addQuery(`One Pace ${arcInfo.title}`);
   for (const f of files) {
-    const dn = magnetName(f.magnet);
-    if (dn && !/^one pace$/i.test(dn)) addQuery(/one pace|paced|shaved/i.test(dn) ? dn : `One Pace ${dn}`);
+    const name = searchName(f.release || "");
+    if (name && !/^one pace$/i.test(name)) addQuery(/one pace|paced|shaved/i.test(name) ? name : `One Pace ${name}`);
   }
 
   // Keys a release title must contain (every word of one of them). Posts are
@@ -1444,18 +1570,33 @@ function discoverUsenet(arc: number): UsenetCache {
   // matched by CRC32 or One Pace's own file naming.
   const keys = queries.map((q) => q.replace(/\b(one pace|full batch|batch|1080p|720p|480p)\b/gi, " ")).filter((k) => norm(k));
 
+  // Once every episode version has an exact match of each kind the owner can
+  // search (a release titled with its CRC32, or One Pace's own torrent with
+  // its file known), the remaining queries would only spend indexer requests.
+  const have = indexerKinds();
+  const wantKinds = (["usenet", "torrent"] as ReleaseKind[]).filter((k) => !have || have[k]);
+  const exactFor = (c: Record<string, any>, f: StoredFile): boolean => {
+    const kind = kindOf(c) as ReleaseKind;
+    const x: FoundRelease = { kind, candidate: c, title: text(c.title) };
+    return crcInName(x.title, f.crc32) || (isOwnTorrent(x, f) && (!!f.file || !f.bundle));
+  };
+  const allMatched = () =>
+    files.length > 0 && files.every((f) => wantKinds.every((k) => candidates.some((c) => kindOf(c) === k && exactFor(c, f))));
+
   const seen = new Set<string>();
   const candidates: Record<string, any>[] = [];
   let lastError = "";
   for (const [i, q] of queries.slice(0, MAX_QUERIES).entries()) {
+    if (i > 0 && allMatched()) break;
     try {
       for (const c of searchIndexers(q, i === 0)) {
         const title = text(c.title);
-        const ref = nzbRefOf(c);
-        if (seen.has(ref)) continue;
+        const id = nzbRefOf(c) || torrentOf(c);
+        if (seen.has(id)) continue;
+        const own = ownNames.has(norm(title)) || ownHashes.has(text(c.infoHash).toLowerCase());
         const named = crcs.some((crc) => crcInName(title, crc));
-        if (!named && !keys.some((k) => containsWords(title, k))) continue;
-        seen.add(ref);
+        if (!own && !named && !keys.some((k) => containsWords(title, k))) continue;
+        seen.add(id);
         candidates.push(c);
       }
     } catch (e) {
@@ -1470,56 +1611,52 @@ function discoverUsenet(arc: number): UsenetCache {
   }));
   const arcHasExtended = refs.some((r) => r.hasExtended);
 
-  const nzbs: FoundNzb[] = [];
-  // Posts named for one episode (by CRC32, or "Arlong Park 01") need no listing.
-  const bundles: Record<string, any>[] = [];
+  const found: FoundRelease[] = [];
+  // Releases named for one episode, and One Pace's own torrents whose files
+  // are known, need no listing.
+  const bundles: Record<ReleaseKind, Record<string, any>[]> = { usenet: [], torrent: [] };
   const bundleTitles = new Set<string>();
   for (const c of candidates) {
-    const title = text(c.title);
-    if (crcs.some((crc) => crcInName(title, crc)) || refs.some((r) => namesEpisode(title, r))) nzbs.push({ candidate: c, title });
-    else if (!bundleTitles.has(norm(title))) {
+    const kind = kindOf(c) as ReleaseKind;
+    const x: FoundRelease = { kind, candidate: c, title: text(c.title) };
+    const ownFiles = files.filter((f) => isOwnTorrent(x, f));
+    if (ownFiles.length && ownFiles.every((f) => f.file || !f.bundle)) found.push(x);
+    else if (crcs.some((crc) => crcInName(x.title, crc)) || refs.some((r) => namesEpisode(x.title, r))) found.push(x);
+    else if (!bundleTitles.has(kind + norm(x.title))) {
       // The same post on several indexers is listed once.
-      bundleTitles.add(norm(title));
-      bundles.push(c);
+      bundleTitles.add(kind + norm(x.title));
+      bundles[kind].push(c);
     }
   }
-  // Prefer 1080p, then the bigger (more complete) bundle. When the arc has
-  // extended cuts, half the listings go to extended-cut posts
-  // ("Arlong Park - Extended Cut"), so both versions can be found.
-  bundles.sort((a, b) => Number(/1080/.test(text(b.title))) - Number(/1080/.test(text(a.title))) || (Number(b.size) || 0) - (Number(a.size) || 0));
-  const extendedPosts = bundles.filter((c) => EXTENDED_RE.test(text(c.title)));
-  const standardPosts = bundles.filter((c) => !EXTENDED_RE.test(text(c.title)));
-  let toList = standardPosts.slice(0, MAX_NZB_LISTINGS);
-  if (arcHasExtended && extendedPosts.length) {
-    const ext = extendedPosts.slice(0, MAX_NZB_LISTINGS / 2);
-    toList = standardPosts.slice(0, MAX_NZB_LISTINGS - ext.length).concat(ext);
-    if (toList.length < MAX_NZB_LISTINGS) toList = toList.concat(extendedPosts.slice(ext.length, ext.length + MAX_NZB_LISTINGS - toList.length));
-  } else if (toList.length < MAX_NZB_LISTINGS) {
-    toList = toList.concat(extendedPosts.slice(0, MAX_NZB_LISTINGS - toList.length));
-  }
-  for (const c of toList) {
-    try {
-      const r = ether.sources.resolve({ kind: "release_files", candidate: c });
-      const list = (Array.isArray(r) ? r : r?.candidates || []) as Record<string, any>[];
-      const nzbFiles: NzbFile[] = (list[0]?.files || []).map((x: any) => {
-        const out: NzbFile = { index: Number(x.index), path: text(x.path) };
-        if (typeof x.size === "number") out.size = x.size;
-        if (x.sizeApproximate) out.sizeApproximate = true;
-        if (Array.isArray(x.members) && x.members.length) out.members = x.members.map((m: any) => ({ path: text(m.path) }));
-        return out;
-      });
-      const found: FoundNzb = { candidate: c, title: text(c.title), files: nzbFiles };
-      if (episodes.some((e, i) => e.files.some((f) => matchNzbFile(found, f, refs[i])))) nzbs.push(found);
-    } catch (e) {
-      lastError = String((e as Error).message || e);
-      ether.log(`One Pace: could not list NZB "${text(c.title)}": ` + lastError);
+  for (const kind of ["usenet", "torrent"] as ReleaseKind[]) {
+    for (const c of pickListings(bundles[kind], arcHasExtended)) {
+      try {
+        const r = ether.sources.resolve({ kind: "release_files", candidate: c });
+        const list = (Array.isArray(r) ? r : r?.candidates || []) as Record<string, any>[];
+        const listed: ReleaseFile[] = (list[0]?.files || []).map((y: any) => {
+          const out: ReleaseFile = { index: Number(y.index), path: text(y.path) };
+          if (typeof y.size === "number") out.size = y.size;
+          if (y.sizeApproximate) out.sizeApproximate = true;
+          if (Array.isArray(y.members) && y.members.length) out.members = y.members.map((m: any) => ({ path: text(m.path) }));
+          return out;
+        });
+        const x: FoundRelease = { kind, candidate: c, title: text(c.title), files: listed };
+        // Keep only the files that could be one of the arc's episodes: a
+        // listing can hold thousands, and the rest are never used.
+        x.files = listed.filter((y) => episodes.some((e, i) => e.files.some((f) => fileCouldMatch(x, y, f, refs[i]))));
+        if (x.files.length && episodes.some((e, i) => e.files.some((f) => matchFile(x, f, refs[i])))) found.push(x);
+      } catch (e) {
+        lastError = String((e as Error).message || e);
+        ether.log(`One Pace: could not list "${text(c.title)}": ` + lastError);
+      }
     }
   }
 
-  const cache: UsenetCache = { at: Date.now(), nzbs };
-  if (!nzbs.length && lastError) cache.error = lastError;
-  kvPut(usenetKey(arc), cache);
-  ether.log(`One Pace: arc ${arc}: ${nzbs.length} Usenet releases from ${candidates.length} search results`);
+  const cache: SearchCache = { at: Date.now(), found };
+  if (!found.length && lastError) cache.error = lastError;
+  kvPut(searchKey(arc), cache);
+  const count = (k: ReleaseKind) => found.filter((x) => x.kind === k).length;
+  ether.log(`One Pace: arc ${arc}: ${count("usenet")} Usenet and ${count("torrent")} torrent releases from ${candidates.length} search results`);
   return cache;
 }
 
@@ -1536,44 +1673,53 @@ function arcOf(item: any): number | undefined {
 }
 
 /**
- * Whether the owner has an indexer that can return Usenet releases, from
- * Ether's indexer listing: Newznab indexers, and built-in sites (which may be
- * Usenet sites). Undefined when Ether can't say, so the search goes ahead.
+ * Which kinds of release the owner's enabled indexers can return, from
+ * Ether's indexer listing: Usenet from Newznab indexers, torrents from the
+ * rest, and either from built-in sites. Undefined when Ether can't say, so
+ * the search goes ahead.
  */
-function hasUsenetIndexers(): boolean | undefined {
+function indexerKinds(): Record<ReleaseKind, boolean> | undefined {
   try {
     const r = ether.sources.resolve({ kind: "indexers" });
     const list = r?.indexers;
     if (!Array.isArray(list)) return undefined;
-    return list.some((x: any) => x?.kind === "newznab" || x?.kind === "builtin");
+    const kinds = list.map((x: any) => text(x?.kind));
+    return {
+      usenet: kinds.some((k) => k === "newznab" || k === "builtin"),
+      torrent: kinds.some((k) => k !== "newznab"),
+    };
   } catch {
     return undefined;
   }
 }
 
 /** The resolver preparation job: Ether hands back the original resolve body. */
-function usenetJob(body: any): Res {
+function searchJob(body: any): Res {
   const arc = arcOf(body.item);
   if (arc === undefined) return ok({ done: true });
   // One search per arc per day, even when several plays ask at once.
-  if (!usenetCache(arc) && dailyGate(`usenet2:${arc}`, true)) {
-    discoverUsenet(arc);
-    dailyDone(`usenet2:${arc}`);
+  if (!searchCache(arc) && dailyGate(`search3:${arc}`, true)) {
+    discoverReleases(arc);
+    dailyDone(`search3:${arc}`);
   }
   return ok({ done: true });
 }
 
 // ---------- resolve ----------
 
+const KIND_LABEL: Record<ReleaseKind, string> = { usenet: "Usenet", torrent: "torrent" };
+
 function resolve(req: Req, body: any): Res {
   const item = body.item || {};
-  let files: StoredFile[] = Array.isArray(item.hints?.files) ? item.hints.files : [];
-  // Stale or missing hints: read the episode again from the store.
-  if (!files.length) {
-    const m = /^ep-(\d+)-(\d+)$/.exec(text(item.id));
-    if (m) files = loadEpisodes(Number(m[1])).find((e) => e.episode === Number(m[2]))?.files || [];
-  }
+  const arc = arcOf(item);
+  const episode = episodeOf(item);
+  // The stored episode, which follows the catalogue; hints only when it's gone.
+  // Read straight from KV: a play never waits for the catalogue to load.
+  const stored = arc !== undefined ? kvGet<StoredEpisode[]>(`arc:${arc}`) || [] : [];
+  let files: StoredFile[] = stored.find((e) => e.episode === episode)?.files || [];
+  if (!files.length && Array.isArray(item.hints?.files)) files = item.hints.files;
   if (!files.length) return fail(404, "no_release", "One Pace has not released a file for this episode yet.");
+  if (arc === undefined) return fail(404, "not_found", "Item not found.");
 
   // The extended cut unless "Preferred version" says standard.
   const preferred = text(settings(req).version) === "standard" ? "standard" : "extended";
@@ -1581,73 +1727,59 @@ function resolve(req: Req, body: any): Res {
   const sorted = files.slice().sort((a, b) => order(a.variant) - order(b.variant));
   const wanted = text(body.source);
   const mode = sourceMode(req);
-  const arc = arcOf(item);
+  let kinds: ReleaseKind[] = ["usenet", "torrent"];
+  if (wanted) kinds = kinds.filter((k) => (k === "usenet") === wanted.startsWith("usenet-"));
 
-  // Usenet: wait for the arc's search on its first play.
-  let usenet: Record<string, any>[] = [];
-  if (mode !== "torrent" && arc !== undefined && (!wanted || wanted.startsWith("usenet-"))) {
-    if (!usenetCache(arc)) {
-      // Ether shows the plugin's error messages only in its logs: the viewer
-      // sees "not available" for a 404 (which Ether also remembers for the
-      // item), "temporarily unavailable" for other errors, and "being
-      // prepared" for a play still pending after 25 s.
-      if (hasUsenetIndexers() === false) {
-        // Nothing to search: no wait, and no search job.
-        if (mode === "usenet") {
-          return fail(502, "no_usenet_indexers", "No Usenet indexers are enabled in Ether. Torrents are turned off in this plugin's settings.");
-        }
-      } else {
-        const askedKey = `usenet2:asked:${arc}`;
-        const asked = kvGet<number>(askedKey);
-        const wait = mode === "usenet" ? USENET_GIVE_UP_MS : USENET_WAIT_MS;
-        if (!asked || Date.now() - asked > DAY_MS) {
-          kvPut(askedKey, Date.now());
-          return ok({ pending: true, retryInMs: 3000, job: "/ether/job/usenet" });
-        }
-        if (Date.now() - asked < wait) return ok({ pending: true, retryInMs: 3000, job: "/ether/job/usenet" });
-        // The search is taking too long: go on without it this time.
-        if (mode === "usenet" && !kvGet<UsenetCache>(usenetKey(arc))) {
-          return fail(502, "usenet_search_failed", "The Usenet search for this arc didn't finish. It runs again tomorrow; torrents are turned off in this plugin's settings.");
-        }
-      }
+  // Ether shows the plugin's error messages only in its logs: the viewer
+  // sees "not available" for a 404 (which Ether also remembers for the
+  // item), "temporarily unavailable" for other errors, and "being prepared"
+  // for a play still pending after 25 s.
+  if (kinds.length && !searchCache(arc)) {
+    const have = indexerKinds();
+    if (have && !kinds.some((k) => have[k])) {
+      const what = kinds.map((k) => KIND_LABEL[k]).join(" or ");
+      return fail(502, "no_indexers", `No ${what} indexers are enabled in Ether, and this plugin plays only from your indexers' releases.`);
     }
-    usenet = usenetSourcesFor(arc, sorted, episodeOf(item));
-  }
-
-  const torrents: Record<string, any>[] = [];
-  if (mode !== "usenet" && (!wanted || !wanted.startsWith("usenet-"))) {
-    for (const f of sorted) {
-      if (wanted && f.variant !== wanted) continue;
-      // Only the first torrent source may spend time listing a bundle's
-      // files, and not when Usenet already has the episode.
-      const s = sourceFor(f, torrents.length === 0 && usenet.length === 0);
-      if (s) torrents.push(s);
+    const askedKey = `search3:asked:${arc}`;
+    const asked = kvGet<number>(askedKey);
+    if (!asked || Date.now() - asked > DAY_MS) {
+      kvPut(askedKey, Date.now());
+      return ok({ pending: true, retryInMs: 3000, job: "/ether/job/search" });
+    }
+    if (Date.now() - asked < SEARCH_GIVE_UP_MS) return ok({ pending: true, retryInMs: 3000, job: "/ether/job/search" });
+    if (!kvGet<SearchCache>(searchKey(arc))) {
+      return fail(502, "search_failed", "The search for this arc's releases didn't finish. It runs again tomorrow.");
     }
   }
 
   // The preferred version comes first whatever it plays from; within a
-  // version, "Play from" decides between Usenet and torrents. Ether tries the
-  // sources in this order.
-  const usenetFirst = mode === "usenet_first" || mode === "usenet";
+  // version, "Play from" decides between Usenet and torrents. "Always Usenet"
+  // and "Always cached debrid" put every release of that kind first, even
+  // ahead of the preferred version of the other, as Ether's own "Always"
+  // choices put a source ahead of a better release; "cached" torrents only
+  // play when the debrid service already has them. Ether tries the sources in
+  // order, so the other kind still follows.
+  const usenetFirst = mode !== "torrent_first" && mode !== "always_cached";
+  const kindFirst = mode === "always_usenet" || mode === "always_cached";
+  let sources = kinds.flatMap((k) => sourcesFor(arc, sorted, episode, k));
   const variantOf = (s: Record<string, any>) => String(s.id).replace(/^usenet-/, "") as Variant;
-  const rank = (s: Record<string, any>) => order(variantOf(s)) * 2 + (String(s.id).startsWith("usenet-") === usenetFirst ? 0 : 1);
-  let sources = usenet.concat(torrents).sort((a, b) => rank(a) - rank(b));
+  const kindRank = (s: Record<string, any>) => (String(s.id).startsWith("usenet-") === usenetFirst ? 0 : 1);
+  const rank = (s: Record<string, any>) => (kindFirst ? kindRank(s) * 10 + order(variantOf(s)) : order(variantOf(s)) * 2 + kindRank(s));
+  sources = sources.sort((a, b) => rank(a) - rank(b));
+  // "Follow Ether's source order": a version's Usenet and torrent releases
+  // share a tier, so Ether's source router orders them as it orders movies
+  // and TV: by the owner's "Which source goes first" (Start fastest uses
+  // Ether's measured start times; Usenet first or Debrid first is fixed),
+  // known cached copies and Usenet back-off. The plugin measures nothing
+  // itself. Tiers keep the versions in order.
+  if (mode === "ether_order") for (const s of sources) s.tier = order(variantOf(s));
+  if (mode === "always_cached") for (const s of sources) if (!String(s.id).startsWith("usenet-")) s.release.cachedOnly = true;
   if (wanted) sources = sources.filter((s) => s.id === wanted);
   if (!sources.length) {
-    if (mode === "usenet") {
-      const error = arc === undefined ? undefined : kvGet<UsenetCache>(usenetKey(arc))?.error;
-      if (error) {
-        return fail(502, "usenet_search_failed", `The Usenet search failed: ${error}. It runs again tomorrow; torrents are turned off in this plugin's settings.`);
-      }
-      return fail(404, "no_usenet_release", "Your indexers have no Usenet release of this episode. Torrents are turned off in this plugin's settings.");
-    }
-    // Temporary (the bundle's file list isn't known yet), so not a 404, which
-    // Ether would remember as "not available".
-    return fail(
-      502,
-      "file_unknown",
-      "This episode is inside an arc bundle whose file list is not known yet. Try again after your debrid service has the torrent.",
-    );
+    const error = kvGet<SearchCache>(searchKey(arc))?.error;
+    if (error) return fail(502, "search_failed", `The search for this arc's releases failed: ${error}. It runs again tomorrow.`);
+    const what = kinds.map((k) => KIND_LABEL[k]).join(" or ");
+    return fail(404, "no_release_found", `Your indexers have no ${what} release of this episode.`);
   }
   // Ether keeps a resolved list (and the source that played) until it
   // expires. Resolving again only reads KV, so a short life lets a changed
@@ -1758,7 +1890,8 @@ export function handle(req: Req): Res {
       const episodes = show.arcs.reduce((n, a) => n + a.episodeCount, 0);
       return ok({ ok: true, message: `OnePacerr connected: ${show.arcs.length} arcs, ${episodes} episodes.` });
     }
-    if (path === "/ether/job/usenet") return usenetJob(body);
+    // "/ether/job/usenet": jobs started by 1.0.x.
+    if (path === "/ether/job/search" || path === "/ether/job/usenet") return searchJob(body);
     if (path === "/ether/action/refresh") return refreshAction();
     if (path === "/ether/view/status") return statusView(req);
 

@@ -1,21 +1,55 @@
 # Contributing
 
+Thanks for helping with the One Pace plugin for Ether. Bug reports, fixes and new poster or data sources are all welcome.
+
+## Ground rules
+
+These keep the plugin listable in the [Ether plugin marketplace](https://github.com/braedonsaunders/ether-plugins). A change that breaks one won't be merged.
+
+- **The owner brings their own sources.** Episodes play only from releases the owner's indexers find, through Ether's Usenet and debrid pipelines. The plugin never ships torrent info hashes, magnet links or NZB links, and never builds one. `data/filelists.json` is keyed by torrent name for that reason, and episode hints carry no hashes or links. Hashes from the OnePacerr API are used only to recognise One Pace's torrents among the owner's search results.
+- **One network host.** The plugin only contacts `onepacerr.com`. Posters are links through wsrv.nl that Ether fetches itself, and anime stills come from Ether's own catalogue. A new host is a new permission and needs a good reason.
+- **Minimum permissions.** `network: onepacerr.com`, `sources: search` and `catalog: read`, and the `ui` capability for the console page. Explain any change in the pull request.
+- **Bounded work.** Indexer searches run once per arc per day, in a job, only when someone plays an episode; never as a library-wide sweep. Keep requests to OnePacerr, indexers and Ether's catalogue capped as they are now.
+
+## Reporting a problem
+
+Open an issue with:
+
+- your Ether version and the plugin's version (**Plugins › Installed**),
+- the episode (arc and episode number, or its id such as `ep-35-62`),
+- the plugin's log lines and recent calls for it (**Plugins › One Pace**). Each search logs what every indexer returned, which usually shows why an episode didn't play,
+- your **Play from** and **Preferred version** settings.
+
+Leave out indexer names you'd rather not share, API keys and links.
+
 ## Layout
 
-- `src/plugin.ts`: the plugin, a hosted TypeScript plugin that Ether compiles and runs in its QuickJS runtime.
-- `data/filelists.json` and `data/posters.json`: the bundle file lists and poster set lists shipped with the plugin. The poster list carries each poster's pixel size, which the arc poster crop (`POSTER_CROPS` in `src/plugin.ts`, per set) is measured in.
+- `src/plugin.ts`: the whole plugin, a hosted TypeScript plugin that Ether compiles and runs in QuickJS. Its sections, in order: the catalogue (OnePacerr's metadata, kept in KV and refreshed on the **Update catalogue** schedule), items and browse, the change feed, episode images, playback (the per-arc indexer search and release matching), resolve, and the console page.
+- `manifest.json`, `settings.schema.json` and `i18n/en.json`: the plugin's identity, permissions, settings and every visible string.
+- `data/filelists.json`: the files inside One Pace's torrents, keyed by torrent name, so an episode's file in an arc bundle is known without opening it.
+- `data/posters.json`: each poster set's files with their Git blob ids and pixel sizes. The arc poster crops (`POSTER_CROPS` in `src/plugin.ts`) are measured in those sizes.
 - `scripts/update-data.mjs`: rebuilds `data/` from the one-pace-api and OnePacerr repositories. `scripts/data-format.mjs` holds the formats, shared with the tests.
-- `tests/plugin.test.ts`: offline tests that replay recorded OnePacerr data (`tests/fixtures/`) through the handler with a mocked host. `tests/fixtures.json` holds the resolve cases `ether plugin test` runs in Ether's runtime.
+- `tests/plugin.test.ts`: offline tests that replay recorded OnePacerr data (`tests/fixtures/`) through the handler with a mocked Ether host, including a fake indexer.
+- `tests/fixtures.json`: the recorded cases `ether plugin test` runs in Ether's own runtime, offline.
 
-## Test
+## How a play finds its release
+
+1. The first play of an arc answers `pending` and starts `/ether/job/search`.
+2. The job searches the owner's indexers once for the arc: `One Pace <arc>`, then the arc's torrent names, at most three queries.
+3. Results are matched to episode versions: One Pace's own torrent by name or hash (its file from `data/filelists.json`), then by the CRC32 or exact file name in a release's title or files, then by One Pace's naming (`<arc> <episode>`). Up to four multi-episode releases of each kind are listed per arc.
+4. Later plays read the stored matches and answer at once, ordered by **Play from** and **Preferred version**. With **Follow Ether's source order**, each version's Usenet and debrid releases share a `tier`, so Ether's own source router orders them.
+
+Ether shows the viewer its own message for a failed play, not the plugin's, so reasons go to the plugin's log. A 404 tells Ether the episode isn't available and Ether remembers it, so use it only when that's true; use 502 for anything temporary.
+
+## Develop and test
 
 ```sh
 npm test
 ```
 
-Node 22.18 or later runs the TypeScript tests directly. CI uses Node 26.
+Node 22.18 or later runs the TypeScript tests directly; CI uses Node 26. Add or update a test with every change in behaviour.
 
-With an Ether CLI (from Ether's releases or an Ether checkout):
+Then check the package with the Ether CLI, from [Ether's releases](https://github.com/braedonsaunders/ether/releases), with both versions CI uses:
 
 ```sh
 ether plugin check .
@@ -23,27 +57,50 @@ ether plugin test .
 ether plugin pack -o com.willych.onepace.catalogue-<version>.etherpkg .
 ```
 
-## Refresh the shipped lists
+To try a build, upload the `.etherpkg` on an Ether server of your own under **Server › Plugins › Add**, not on a server other people use. Offline tests can't show that playback works: play an episode with a Usenet and a torrent indexer set up, then read the plugin's log.
 
-Before a release, refresh `data/` so new bundles and posters are included:
+## Wording
+
+Ether checks visible text, and so does the marketplace:
+
+- Every label, option and hint is an `$t:` key with its English text in `i18n/en.json`.
+- Sentence case, no exclamation marks, no em or en dashes, and no "just", "simply" or "easily".
+- A setting's label is at most 40 characters; its hint is one sentence of at most 120.
+- Names follow Ether's own where they mean the same thing, as **Play from** follows Ether's source order.
+
+Keep the README in step with behaviour: settings, how it works, permissions and limits.
+
+## Data
+
+Refresh `data/` before a release, so new torrents and posters are included:
 
 ```sh
 npm run update-data
 ```
 
-## Re-sending stored items
+A torrent missing from the list still plays: its file is found by CRC32 in a listing at play time.
 
-Every item's etag carries an item format version (`ITEMS_VERSION` in `src/plugin.ts`). Ether's sync only re-stores items whose etag changed, so bumping it makes an update re-send the whole library.
+## Stored data
 
-## CI and releases
+- Every item's etag carries an item format version (`ITEMS_VERSION`). Bump it when items change shape, so an update re-sends the whole library.
+- The stored catalogue carries a format (`STORE_FORMAT`). Bump it when stored episodes gain a field, so an update reads OnePacerr again once.
+- Search results are kept per arc under a versioned key (`search3:`). Change the prefix when their shape changes.
 
-`.github/workflows/ci.yml` runs the offline tests, `ether plugin check` and `ether plugin test` on every push and pull request, once with Ether 0.3.22 and once with 0.3.21, the release the [Ether plugin marketplace](https://github.com/braedonsaunders/ether-plugins) checks packages with. The Ether CLI comes from Ether's releases, checked against their published SHA-256.
+## Versions and releases
 
-To release, bump `version` in `manifest.json` and `package.json`, commit, then push a tag with that version:
+Versions follow SemVer, in small steps: most releases are a patch. Add the changes to `CHANGELOG.md` under the new version, with upgrade notes when settings or behaviour change for existing owners.
+
+`.github/workflows/ci.yml` runs the offline tests, `ether plugin check` and `ether plugin test` on every push and pull request, with Ether 0.3.22 and with 0.3.21, the release the marketplace checks packages with. The Ether CLI is downloaded from Ether's releases and checked against their SHA-256.
+
+To release, bump `version` in `manifest.json` and `package.json`, commit, and push a tag with that version:
 
 ```sh
-git tag v1.0.1
-git push origin v1.0.1
+git tag v<version>
+git push origin v<version>
 ```
 
-`.github/workflows/release.yml` checks that the tag matches the manifest, runs the same checks, packs `com.willych.onepace.catalogue-<version>.etherpkg` from that commit and attaches it to a GitHub release. The run's summary holds the `plugins/com.willych.onepace.catalogue.yaml` entry for the marketplace, with the package's SHA-256 and `minEther: 0.3.22`. Submit it by pull request to the marketplace (see its `CONTRIBUTING.md`); for later versions, add the new `versions` entry to the existing file.
+`.github/workflows/release.yml` checks that the tag matches the manifest, runs the same checks, packs `com.willych.onepace.catalogue-<version>.etherpkg` and attaches it to a GitHub release. Packing is reproducible, so the asset's SHA-256 matches a local build of the same commit. Paste the version's changelog section into the release notes.
+
+## Marketplace
+
+The plugin is listed through `plugins/com.willych.onepace.catalogue.yaml` in [braedonsaunders/ether-plugins](https://github.com/braedonsaunders/ether-plugins). The release run's summary prints the new version's entry, with its SHA-256 and `minEther: 0.3.22`. Add it at the top of `versions:` by pull request, keeping the older versions, and update `capabilities` and `permissions` when they change. Follow that repository's `CONTRIBUTING.md` and pull request template; a release that widens permissions is reviewed like a new plugin.

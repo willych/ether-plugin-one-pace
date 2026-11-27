@@ -130,7 +130,51 @@ test("arcs are seasons in arc order, with Specials as 0", () => {
   assert.equal(arcs[2].fields.status, "In progress");
 });
 
-test("episodes carry their torrent and exact file name", () => {
+// ---------- indexers ----------
+
+const BUNDLE = { title: "[One Pace][1-7] Romance Dawn [1080p]", nzbUrl: "https://indexer.example/getnzb/bundle", indexerId: "7", indexer: "Example", size: 5e9 };
+const SINGLE = { title: "[One Pace][1] Romance Dawn 01 [1080p][E5F09F49]", nzbUrl: "https://indexer.example/getnzb/ep1", indexerId: "7", indexer: "Example", size: 1e9 };
+const JUNK = { title: "One Piece Film Red 2022 1080p", nzbUrl: "https://indexer.example/getnzb/junk", indexerId: "7" };
+// One Pace's Romance Dawn torrent, as a torrent indexer returns it.
+const TORRENT = {
+  title: "[One Pace][1-7] Romance Dawn [1080p]",
+  torrentRef: "ref-torrent-dawn",
+  infoHash: "cdab4a928dbbff643bbe5531f216eb36a60c85af",
+  magnet: "magnet:?xt=urn:btih:cdab4a928dbbff643bbe5531f216eb36a60c85af",
+  indexerId: "9",
+  indexer: "Torrents",
+};
+
+/**
+ * A fake indexer: `results` maps a query to its search results (NZBs and
+ * torrents), `listings` an NZB reference or torrent hash to its files.
+ */
+function indexers(results: Record<string, any[]>, listings: Record<string, any[]> = {}) {
+  const calls: any[] = [];
+  releaseFiles = (q) => {
+    calls.push(q);
+    if (q.kind === "indexer_search") return { candidates: results[q.query] || [] };
+    if (q.kind === "release_files" && q.candidate) {
+      const c = q.candidate;
+      return { candidates: [{ ...c, files: listings[c.nzbRef || c.nzbUrl || c.infoHash] || [] }] };
+    }
+    throw new Error("unexpected " + q.kind);
+  };
+  return calls;
+}
+const usenet = indexers;
+
+const runJob = (item: unknown) => call("/ether/job/search", { libraryKey: "lib", item });
+
+/** A first play: pending while the arc's search runs, then the answer. */
+function play(item: any, extra: Record<string, unknown> = {}) {
+  const first = resolve(item, extra);
+  if (!first.body?.pending) return first;
+  runJob(item);
+  return resolve(item, extra);
+}
+
+test("episodes carry their file and torrent names, but no torrent hash or link", () => {
   const ep = episode(1, 1);
   assert.equal(ep.id, "ep-1-1");
   assert.equal(ep.parentId, "arc-1");
@@ -138,15 +182,101 @@ test("episodes carry their torrent and exact file name", () => {
   assert.equal(ep.playable, true);
   assert.equal(ep.fields.durationSec, 1077);
   const [f] = ep.hints.files;
-  assert.equal(f.infoHash, "cdab4a928dbbff643bbe5531f216eb36a60c85af");
+  assert.equal(f.release, "[One Pace][1-7] Romance Dawn [1080p]");
   assert.equal(f.bundle, true);
   assert.match(f.file, /\[E5F09F49\]\.mkv$/);
+  const all = JSON.stringify(browse({ level: "episode", limit: 100 }).body);
+  assert.ok(!/magnet|btih|infoHash/i.test(all));
+  assert.ok(!all.includes("cdab4a928dbbff643bbe5531f216eb36a60c85af"));
+});
+
+test("the shipped file lists are keyed by torrent name and hold no hashes or links", () => {
+  const data = readFileSync(new URL("../data/filelists.json", import.meta.url), "utf8");
+  assert.ok(!/magnet|btih|\b[0-9a-f]{40}\b/i.test(data));
+  assert.ok(JSON.parse(data).files["[One Pace][96-100] Loguetown [1080p]"]);
+});
+
+test("a torrent plays only when the owner's indexers find it", () => {
+  // No indexer has it: nothing to play.
+  indexers({});
+  const res = play(episode(1, 2));
+  assert.equal(res.status, 404);
+  assert.equal(res.body.error.code, "no_release_found");
+});
+
+test("One Pace's own torrent from the owner's indexer plays with the bundle file selected", () => {
+  const calls = indexers({ "One Pace Romance Dawn": [TORRENT, JUNK] });
+  const ep = episode(1, 2);
+  assert.deepEqual(resolve(ep).body, { pending: true, retryInMs: 3000, job: "/ether/job/search" });
+  assert.deepEqual(runJob(ep).body, { done: true });
+  const res = resolve(ep);
+  assert.equal(res.status, 200);
+  const [src] = res.body.sources;
+  assert.equal(src.pattern, "release");
+  assert.equal(src.id, "standard");
+  assert.equal(src.mime, "video/x-matroska");
+  // Ether plays the indexer's own result.
+  assert.equal(src.release.candidate.indexerId, "9");
+  assert.equal(src.release.torrentRef, "ref-torrent-dawn");
+  assert.equal(src.release.infoHash, TORRENT.infoHash);
+  assert.equal(src.release.magnet, TORRENT.magnet);
+  assert.match(src.release.file, /\[A465972A\]\.mkv$/);
+  // The torrent's files are known from the shipped list: no listing.
+  assert.equal(calls.filter((q) => q.kind === "release_files").length, 0);
+});
+
+test("the torrent is recognised by its info hash when an indexer names it differently", () => {
+  indexers({ "One Pace Romance Dawn": [{ ...TORRENT, title: "One Pace - Romance Dawn (1-7) 1080p" }] });
+  assert.match(play(episode(1, 3)).body.sources[0].release.file, /\[2DEB2701\]\.mkv$/);
+});
+
+test("a play never waits for the catalogue to be read again", () => {
+  settings = { sources: "torrent", updateEvery: "daily" };
+  indexers({ "One Pace Romance Dawn": [TORRENT] });
+  const ep = episode(1, 2);
+  play(ep);
+  // The catalogue is due for its update, but a play reads only what's stored.
+  advance(DAY + 1000);
+  const before = fetched.length;
+  assert.equal(resolve(ep).status, 200);
+  assert.equal(fetched.length, before);
+});
+
+test("the search stops once every episode has an exact match of each kind", () => {
+  // Only torrent indexers: One Pace's own torrent matches all of Romance Dawn on the first query.
+  const calls = indexers({ "One Pace Romance Dawn": [TORRENT] });
+  const searched = withIndexers(["torznab"]);
+  play(episode(1, 2));
+  assert.deepEqual([...new Set(searched.map((q) => q.query))], ["One Pace Romance Dawn"]);
+  assert.ok(calls.length > 0);
+});
+
+test("a search keeps going when some episodes still have no exact match", () => {
+  // Wano 01 has a post titled with its CRC32; the Onigashima batch episode doesn't.
+  indexers({ "One Pace Wano": [{ title: "[One Pace][909-910] Wano 01 [1080p][F15AFDE0]", nzbRef: "ref-wano-01", indexerId: "7" }] });
+  const searched = withIndexers(["newznab"]);
+  play(episode(35, 1));
+  assert.deepEqual([...new Set(searched.map((q) => q.query))].slice(0, 2), ["One Pace Wano", "Onigashima Paced - Full Batch"]);
+});
+
+test("a stored listing keeps only the files that could be the arc's episodes", () => {
+  settings = { sources: "usenet_first" };
+  const junk = Array.from({ length: 50 }, (_, i) => ({ index: 10 + i, path: `extras/sample ${i}.nfo`, size: 1 }));
+  indexers(
+    { "One Pace Romance Dawn": [BUNDLE] },
+    { [BUNDLE.nzbUrl]: [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2 }, ...junk] },
+  );
+  const res = play(episode(1, 2));
+  assert.equal(res.body.sources[0].release.file, "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv");
+  const stored = JSON.parse(kv.get("search3:arc:1") as string);
+  assert.deepEqual(stored.found[0].files.map((f: any) => f.path), ["[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv"]);
 });
 
 test("Onigashima batch files are named from the shipped list (onigashima.json)", () => {
   const ep = episode(35, 64);
   assert.equal(ep.hints.files[0].file, "[1015-1017] Onigashima 30 - This is Otama!!.mp4");
-  const res = resolve(ep);
+  indexers({ "Onigashima Paced - Full Batch": [{ title: "Onigashima Paced - Full Batch", torrentRef: "ref-oni", indexerId: "9" }] });
+  const res = play(ep);
   assert.equal(res.status, 200);
   assert.equal(res.body.sources[0].mime, "video/mp4");
   assert.equal(res.body.sources[0].release.file, "[1015-1017] Onigashima 30 - This is Otama!!.mp4");
@@ -159,72 +289,54 @@ test("episodes with no released file are marked unavailable", () => {
   assert.equal(resolve(ep).status, 404);
 });
 
-test("resolve returns a release with the bundle file selected", () => {
-  const res = resolve(episode(1, 2));
-  assert.equal(res.status, 200);
-  const [src] = res.body.sources;
-  assert.equal(src.pattern, "release");
-  assert.equal(src.id, "standard");
-  assert.equal(src.mime, "video/x-matroska");
-  assert.equal(src.release.infoHash, "cdab4a928dbbff643bbe5531f216eb36a60c85af");
-  assert.match(src.release.magnet, /^magnet:\?xt=urn:btih:cdab4a92/);
-  assert.match(src.release.file, /\[A465972A\]\.mkv$/);
-});
-
 test("a single-file torrent needs no file selector", () => {
   const ep = episode(35, 1);
   assert.equal(ep.hints.files[0].bundle, false);
+  indexers({ "One Pace Wano": [{ title: "[One Pace][909-910] Wano 01 [1080p][F15AFDE0].mkv", torrentRef: "ref-wano-01", indexerId: "9" }] });
+  const [src] = play(ep).body.sources;
   // A known name is still passed, since it is exact.
-  assert.equal(resolve(ep).body.sources[0].release.file, "[One Pace][909-910] Wano 01 [1080p][F15AFDE0].mkv");
-  delete ep.hints.files[0].file;
-  const [src] = resolve(ep).body.sources;
-  assert.equal(src.release.file, undefined);
+  assert.equal(src.release.file, "[One Pace][909-910] Wano 01 [1080p][F15AFDE0].mkv");
   assert.equal(src.release.fileIndex, undefined);
 });
 
-test("an unknown bundle file is found with release_files by CRC32", () => {
-  const ep = episode(1, 3);
-  delete ep.hints.files[0].file;
-  const queries: any[] = [];
-  releaseFiles = (q) => {
-    queries.push(q);
-    return {
-      candidates: [
-        {
-          infoHash: q.infoHash,
-          files: [
-            { index: 0, path: "[One Pace][1-7] Romance Dawn [1080p]/[One Pace][1] Romance Dawn 01 [1080p][E5F09F49].mkv", size: 1 },
-            { index: 2, path: "[One Pace][1-7] Romance Dawn [1080p]/[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv", size: 1 },
-          ],
-        },
-      ],
-    };
-  };
-  const res = resolve(ep);
-  assert.equal(res.status, 200);
-  assert.equal(res.body.sources[0].release.file, "[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv");
-  assert.equal(queries[0].kind, "release_files");
-  // The listing is kept, so a second play makes no new query.
-  resolve(ep);
-  assert.equal(queries.length, 1);
-});
-
-test("a bundle file that cannot be found is refused, not guessed", () => {
-  const ep = episode(1, 4);
-  delete ep.hints.files[0].file;
-  releaseFiles = () => ({ candidates: [{ files: [{ index: 0, path: "other [00000000].mkv" }] }] });
-  const res = resolve(ep);
-  // Temporary, so not a 404 that Ether would remember as "not available".
-  assert.equal(res.status, 502);
-  assert.equal(res.body.error.code, "file_unknown");
+test("a torrent whose files aren't known is listed and its file found by CRC32", () => {
+  // OnePacerr adds an episode in a new torrent the shipped list doesn't know.
+  const meta = JSON.parse(fixture("metadata.json"));
+  meta.arcs.find((a: any) => a.arc === 1).episodes.push({
+    arc: 1,
+    episode: 5,
+    title: "A New Episode",
+    released: "2026-11-20T00:00:00.000Z",
+    files: { standard: { CRC32: "0BADF00D", hash: "ab".repeat(20), magnetURI: "magnet:?xt=urn:btih:" + "ab".repeat(20) + "&dn=%5BOne+Pace%5D%5B8%5D+Romance+Dawn+Redux+%5B1080p%5D", duration: 1400, partOfBundle: true } },
+  });
+  routes[METADATA] = json(meta);
+  const found = { title: "[One Pace][8] Romance Dawn Redux [1080p]", infoHash: "ab".repeat(20), indexerId: "9" };
+  const calls = indexers(
+    { "One Pace Romance Dawn": [found] },
+    { ["ab".repeat(20)]: [{ index: 3, path: "New/[One Pace][8] Romance Dawn 05 [1080p][0BADF00D].mkv", size: 1 }] },
+  );
+  const ep = episode(1, 5);
+  const res = play(ep);
+  assert.equal(res.body.sources[0].release.file, "New/[One Pace][8] Romance Dawn 05 [1080p][0BADF00D].mkv");
+  assert.equal(calls.filter((q) => q.kind === "release_files").length, 1);
+  // A file the listing doesn't have isn't guessed.
+  assert.equal(resolve(episode(1, 4)).status, 404);
 });
 
 test("the preferred version comes first", () => {
+  // Romance Dawn 01 gets an extended cut in its own torrent.
+  const meta = JSON.parse(fixture("metadata.json"));
+  meta.arcs.find((a: any) => a.arc === 1).episodes.find((e: any) => e.episode === 1).files.extended = {
+    CRC32: "ABCDEF01",
+    magnetURI: "magnet:?xt=urn:btih:" + "ee".repeat(20) + "&dn=%5BOne+Pace%5D%5B1%5D+Romance+Dawn+01+Extended+%5B1080p%5D%5BABCDEF01%5D.mkv",
+    partOfBundle: false,
+  };
+  routes[METADATA] = json(meta);
+  browse({});
+  indexers({ "One Pace Romance Dawn": [TORRENT, { title: "[One Pace][1] Romance Dawn 01 Extended [1080p][ABCDEF01].mkv", torrentRef: "ref-ext", indexerId: "9" }] });
   const ep = episode(1, 1);
-  const standard = ep.hints.files[0];
-  ep.hints.files = [standard, { ...standard, variant: "extended", file: "ext [ABCDEF01].mkv" }];
   // The extended cut by default.
-  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["extended", "standard"]);
+  assert.deepEqual(play(ep).body.sources.map((s: any) => s.id), ["extended", "standard"]);
   settings = { sources: "torrent", version: "standard" };
   assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["standard", "extended"]);
   // A frontend ticket pinned to one source gets only that source.
@@ -294,9 +406,24 @@ test("new episodes in the API reach the library at the next update", () => {
   const ep = browse({ parentId: "arc-1" }).body.items.find((i: any) => i.index === 5);
   assert.equal(ep.title, "A New Episode");
   assert.equal(ep.playable, true);
-  // Its file is found at play time in the torrent's listing, by the API's CRC32.
-  releaseFiles = (q) => ({ candidates: [{ infoHash: q.infoHash, files: [{ index: 3, path: "New/[One Pace][8] Romance Dawn 05 [1080p][0BADF00D].mkv", size: 1 }] }] });
-  assert.equal(resolve(ep).body.sources[0].release.file, "[One Pace][8] Romance Dawn 05 [1080p][0BADF00D].mkv");
+});
+
+test("a catalogue stored by an earlier version is read again once, for the torrent names", () => {
+  settings = { sources: "torrent", updateEvery: "daily" };
+  browse({});
+  assert.equal(fetched.length, 1);
+  // 1.0.2 stored no format and no torrent names.
+  const show = JSON.parse(kv.get("show") as string);
+  delete show.format;
+  kv.set("show", JSON.stringify(show));
+  const arc = JSON.parse(kv.get("arc:1") as string);
+  for (const e of arc) for (const f of e.files) delete f.release;
+  kv.set("arc:1", JSON.stringify(arc));
+  browse({});
+  assert.equal(fetched.length, 2);
+  assert.equal(episode(1, 1).hints.files[0].release, "[One Pace][1-7] Romance Dawn [1080p]");
+  browse({});
+  assert.equal(fetched.length, 2);
 });
 
 test("a failed daily fetch keeps stored data and waits a day", () => {
@@ -368,26 +495,7 @@ test("posters can be turned off", () => {
 
 // ---------- Usenet ----------
 
-const BUNDLE = { title: "[One Pace][1-7] Romance Dawn [1080p]", nzbUrl: "https://indexer.example/getnzb/bundle", indexerId: "7", indexer: "Example", size: 5e9 };
-const SINGLE = { title: "[One Pace][1] Romance Dawn 01 [1080p][E5F09F49]", nzbUrl: "https://indexer.example/getnzb/ep1", indexerId: "7", indexer: "Example", size: 1e9 };
-const JUNK = { title: "One Piece Film Red 2022 1080p", nzbUrl: "https://indexer.example/getnzb/junk", indexerId: "7" };
-const TORRENT = { title: "[One Pace][1-7] Romance Dawn [1080p]", torrentUrl: "https://tracker.example/t/1", infoHash: "cdab4a928dbbff643bbe5531f216eb36a60c85af" };
-
-/** A fake indexer + NZB lister. `results` maps a query to its search results. */
-function usenet(results: Record<string, any[]>, listings: Record<string, any[]> = {}) {
-  const calls: any[] = [];
-  releaseFiles = (q) => {
-    calls.push(q);
-    if (q.kind === "indexer_search") return { candidates: results[q.query] || [] };
-    if (q.kind === "release_files" && q.candidate) return { candidates: [{ ...q.candidate, files: listings[q.candidate.nzbRef || q.candidate.nzbUrl] || [] }] };
-    throw new Error("unexpected " + q.kind);
-  };
-  return calls;
-}
-
-const runJob = (item: unknown) => call("/ether/job/usenet", { libraryKey: "lib", item });
-
-test("first play of an arc waits for one Usenet search, then plays from Usenet", () => {
+test("first play of an arc waits for one search, then plays from Usenet and torrents", () => {
   settings = {};
   const calls = usenet(
     { "One Pace Romance Dawn": [BUNDLE, SINGLE, JUNK, TORRENT] },
@@ -401,7 +509,7 @@ test("first play of an arc waits for one Usenet search, then plays from Usenet",
   );
   const ep2 = episode(1, 2);
   const first = resolve(ep2);
-  assert.deepEqual(first.body, { pending: true, retryInMs: 3000, job: "/ether/job/usenet" });
+  assert.deepEqual(first.body, { pending: true, retryInMs: 3000, job: "/ether/job/search" });
 
   assert.deepEqual(runJob(ep2).body, { done: true });
   // Only the bundle was opened: the single-episode post is named for its episode, the rest did not match.
@@ -418,6 +526,7 @@ test("first play of an arc waits for one Usenet search, then plays from Usenet",
   assert.equal(nzb.size, 2000);
   assert.equal(nzb.sizeApproximate, true);
   assert.equal(torrent.id, "standard");
+  assert.equal(torrent.release.torrentRef, TORRENT.torrentRef);
 
   // Another episode of the same arc resolves at once from the cached search.
   const searches = calls.length;
@@ -433,7 +542,7 @@ test("Ether 0.3.22 results play by nzbRef, not the deprecated link", () => {
   // 0.3.22 mirrors the opaque reference in the deprecated nzbUrl field.
   const bundle = { title: BUNDLE.title, nzbRef: "ref-bundle", nzbUrl: "ether-nzb:ref-bundle", indexerId: "7", indexer: "Example", size: 5e9 };
   const single = { title: SINGLE.title, nzbRef: "ref-ep1", nzbUrl: "ether-nzb:ref-ep1", indexerId: "7", size: 1e9 };
-  // Results without any NZB reference (torrents) are ignored.
+  // With Usenet only, torrent results play no part.
   const calls = usenet(
     { "One Pace Romance Dawn": [bundle, single, TORRENT] },
     { "ref-bundle": [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2000 }] },
@@ -487,44 +596,39 @@ test("Onigashima is searched by its batch name", () => {
 
 test("with nothing on Usenet, torrents play and later plays do not wait", () => {
   settings = {};
-  usenet({});
+  indexers({ "One Pace Romance Dawn": [TORRENT] });
   const ep = episode(1, 2);
   assert.equal(resolve(ep).body.pending, true);
   runJob(ep);
-  const res = resolve(ep);
-  assert.deepEqual(res.body.sources.map((s: any) => s.id), ["standard"]);
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["standard"]);
   assert.equal(resolve(episode(1, 4)).body.pending, undefined);
 });
 
-test("Usenet only refuses when indexers have nothing", () => {
+test("the old Usenet only and Torrents only choices become Always Usenet and Always cached debrid", () => {
+  indexers({ "One Pace Romance Dawn": [BUNDLE, TORRENT] }, { [BUNDLE.nzbUrl]: [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2 }] });
   settings = { sources: "usenet" };
-  usenet({});
   const ep = episode(1, 2);
-  runJob(ep);
-  const res = resolve(ep);
-  assert.equal(res.status, 404);
-  assert.equal(res.body.error.code, "no_usenet_release");
+  // Usenet first, and the torrent still follows.
+  assert.deepEqual(play(ep).body.sources.map((s: any) => s.id), ["usenet-standard", "standard"]);
+  settings = { sources: "torrent" };
+  const sources = resolve(ep).body.sources;
+  assert.deepEqual(sources.map((s: any) => s.id), ["standard", "usenet-standard"]);
+  assert.equal(sources[0].release.cachedOnly, true);
 });
 
-test("a search that never finishes stops blocking torrents", () => {
+test("plays stay pending while the search runs, and fail for the day once it gives up", () => {
   settings = {};
   const ep = episode(1, 2);
   assert.equal(resolve(ep).body.pending, true);
-  kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 60_000));
-  const res = resolve(ep);
-  assert.equal(res.status, 200);
-  assert.deepEqual(res.body.sources.map((s: any) => s.id), ["standard"]);
-  // Usenet only stays pending while the search runs, so Ether tells the
-  // viewer the episode is being prepared.
-  settings = { sources: "usenet" };
-  kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 5 * 60_000));
+  // Ether tells the viewer the episode is being prepared.
+  kv.set("search3:asked:1", JSON.stringify(Date.now() - 5 * 60_000));
   assert.equal(resolve(ep).body.pending, true);
   // A search with nothing to show after 10 minutes has stopped: a temporary
   // error, not a 404 that Ether would remember.
-  kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 11 * 60_000));
+  kv.set("search3:asked:1", JSON.stringify(Date.now() - 11 * 60_000));
   const failed = resolve(ep);
   assert.equal(failed.status, 502);
-  assert.equal(failed.body.error.code, "usenet_search_failed");
+  assert.equal(failed.body.error.code, "search_failed");
 });
 
 /** Ether's indexer listing, with whatever else the test's source mock answers. */
@@ -539,84 +643,33 @@ function withIndexers(kinds: string[]) {
   return searches;
 }
 
-test("with no Usenet indexers, the first play doesn't wait for a search", () => {
-  settings = {};
-  usenet({});
-  const searches = withIndexers(["torznab", "stremio"]);
-  const ep = episode(1, 2);
-  const res = resolve(ep);
-  assert.equal(res.body.pending, undefined);
-  assert.deepEqual(res.body.sources.map((s: any) => s.id), ["standard"]);
-  assert.equal(searches.length, 0);
+test("with no indexers, plays fail at once without a search", () => {
+  indexers({});
+  for (const sources of ["ether_order", "usenet_first", "always_cached"]) {
+    settings = { sources };
+    const searches = withIndexers([]);
+    const res = resolve(episode(1, 2));
+    assert.equal(res.status, 502);
+    assert.equal(res.body.error.code, "no_indexers");
+    assert.equal(searches.length, 0);
+  }
 });
 
-test("Usenet only with no Usenet indexers fails at once", () => {
-  settings = { sources: "usenet" };
-  usenet({});
-  withIndexers([]);
-  const res = resolve(episode(1, 2));
-  assert.equal(res.status, 502);
-  assert.equal(res.body.error.code, "no_usenet_indexers");
-});
-
-test("a Newznab or built-in indexer means Usenet is searched", () => {
+test("any Usenet or torrent indexer means a search", () => {
+  indexers({});
   settings = {};
-  usenet({});
-  withIndexers(["torznab", "newznab"]);
+  withIndexers(["torznab"]);
+  assert.equal(resolve(episode(1, 2)).body.pending, true);
+  kv.clear();
+  settings = { sources: "always_usenet" };
+  withIndexers(["newznab"]);
   assert.equal(resolve(episode(1, 2)).body.pending, true);
   kv.clear();
   withIndexers(["builtin"]);
   assert.equal(resolve(episode(1, 2)).body.pending, true);
 });
 
-test("Usenet only says when the search itself failed", () => {
-  settings = { sources: "usenet" };
-  releaseFiles = () => {
-    throw new Error("no indexers configured");
-  };
-  const ep = episode(1, 2);
-  resolve(ep);
-  runJob(ep);
-  const res = resolve(ep);
-  assert.equal(res.status, 502);
-  assert.equal(res.body.error.code, "usenet_search_failed");
-  assert.match(res.body.error.message, /no indexers configured/);
-});
-
-test("a saved bundle listing keeps the torrent as a fallback when Usenet has the episode", () => {
-  const BUNDLE_LIST = [
-    { index: 2, path: "[One Pace][1-7] Romance Dawn [1080p]/[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv", size: 1 },
-  ];
-  const NZB = { ...SINGLE, title: "[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701]", nzbUrl: "https://indexer.example/getnzb/ep3" };
-  const ep = episode(1, 3);
-  delete ep.hints.files[0].file;
-  // An earlier torrent play listed the bundle.
-  settings = { sources: "torrent" };
-  releaseFiles = (q) => ({ candidates: [{ infoHash: q.infoHash, files: BUNDLE_LIST }] });
-  assert.equal(resolve(ep).body.sources[0].release.file, "[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv");
-  // Now Usenet has it too: the torrent still follows as the fallback.
-  settings = {};
-  usenet({ "One Pace Romance Dawn": [NZB] });
-  runJob(ep);
-  const sources = resolve(ep).body.sources;
-  assert.deepEqual(sources.map((s: any) => s.id), ["usenet-standard", "standard"]);
-  assert.equal(sources[1].release.file, "[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701].mkv");
-});
-
-test("torrents first, and a ticket pinned to the Usenet source", () => {
-  usenet(
-    { "One Pace Romance Dawn": [BUNDLE] },
-    { [BUNDLE.nzbUrl]: [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2 }] },
-  );
-  const ep = episode(1, 2);
-  runJob(ep);
-  settings = { sources: "torrent_first" };
-  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["standard", "usenet-standard"]);
-  assert.deepEqual(resolve(ep, { source: "usenet-standard" }).body.sources.map((s: any) => s.id), ["usenet-standard"]);
-  assert.deepEqual(resolve(ep, { source: "standard" }).body.sources.map((s: any) => s.id), ["standard"]);
-});
-
-test("indexer errors are cached as no result, not retried every play", () => {
+test("a failed search says so in the plugin's log, and isn't retried every play", () => {
   settings = {};
   let searches = 0;
   releaseFiles = (q) => {
@@ -624,16 +677,116 @@ test("indexer errors are cached as no result, not retried every play", () => {
     throw new Error("no indexers configured");
   };
   const ep = episode(1, 2);
-  resolve(ep);
-  runJob(ep);
-  assert.ok(searches > 0);
+  const res = play(ep);
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error.code, "search_failed");
+  assert.match(res.body.error.message, /no indexers configured/);
   const before = searches;
-  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["standard"]);
+  assert.ok(before > 0);
+  resolve(ep);
   runJob(ep);
   assert.equal(searches, before);
 });
 
-test("each arc is searched on Usenet at most once a day", () => {
+test("the torrent follows as the fallback when Usenet has the episode too", () => {
+  settings = {};
+  const NZB = { ...SINGLE, title: "[One Pace][4-5] Romance Dawn 03 [1080p][2DEB2701]", nzbUrl: "https://indexer.example/getnzb/ep3" };
+  indexers({ "One Pace Romance Dawn": [NZB, TORRENT] });
+  const sources = play(episode(1, 3)).body.sources;
+  assert.deepEqual(sources.map((s: any) => s.id), ["usenet-standard", "standard"]);
+  assert.match(sources[1].release.file, /\[2DEB2701\]\.mkv$/);
+});
+
+test("Follow Ether's source order lets Ether order each version's Usenet and torrent releases", () => {
+  // Romance Dawn 01 gets an extended cut in its own torrent.
+  const meta = JSON.parse(fixture("metadata.json"));
+  meta.arcs.find((a: any) => a.arc === 1).episodes.find((e: any) => e.episode === 1).files.extended = {
+    CRC32: "ABCDEF01",
+    magnetURI: "magnet:?xt=urn:btih:" + "ee".repeat(20) + "&dn=%5BOne+Pace%5D%5B1%5D+Romance+Dawn+01+Extended+%5B1080p%5D%5BABCDEF01%5D.mkv",
+    partOfBundle: false,
+  };
+  routes[METADATA] = json(meta);
+  browse({});
+  indexers({ "One Pace Romance Dawn": [SINGLE, TORRENT, { title: "[One Pace][1] Romance Dawn 01 Extended [1080p][ABCDEF01].mkv", torrentRef: "ref-ext", indexerId: "9" }] });
+  settings = { sources: "ether_order", version: "standard" };
+  const ep = episode(1, 1);
+  const sources = play(ep).body.sources;
+  // Both kinds of the preferred version share the first tier; the other version follows.
+  assert.deepEqual(sources.map((s: any) => [s.id, s.tier]), [
+    ["usenet-standard", 0],
+    ["standard", 0],
+    ["extended", 2],
+  ]);
+  // It's the default.
+  settings = { version: "standard" };
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.tier), [0, 0, 2]);
+  // Other choices keep the plugin's exact order, with no tiers.
+  settings = { sources: "usenet_first", version: "standard" };
+  assert.ok(resolve(ep).body.sources.every((s: any) => s.tier === undefined));
+  // Always Usenet / Always debrid: that kind goes first even over the preferred version.
+  settings = { sources: "always_usenet", version: "extended" };
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["usenet-standard", "extended", "standard"]);
+  settings = { sources: "always_cached", version: "standard" };
+  const cached = resolve(ep).body.sources;
+  assert.deepEqual(cached.map((s: any) => s.id), ["standard", "extended", "usenet-standard"]);
+  // Always cached debrid plays only torrents the debrid service already has.
+  assert.deepEqual(cached.map((s: any) => s.release.cachedOnly), [true, true, undefined]);
+  // Usenet first keeps the preferred version first.
+  settings = { sources: "usenet_first", version: "extended" };
+  assert.deepEqual(resolve(ep).body.sources.map((s: any) => s.id), ["extended", "usenet-standard", "standard"]);
+});
+
+test("every Play from choice plays Usenet sources from NZBs and debrid sources from torrents", () => {
+  indexers(
+    { "One Pace Romance Dawn": [BUNDLE, TORRENT] },
+    { [BUNDLE.nzbUrl]: [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2 }] },
+  );
+  const ep = episode(1, 2);
+  const first: Record<string, string> = {
+    ether_order: "usenet-standard",
+    usenet_first: "usenet-standard",
+    always_usenet: "usenet-standard",
+    torrent_first: "standard",
+    always_cached: "standard",
+  };
+  for (const [sources, lead] of Object.entries(first)) {
+    settings = { sources };
+    const res = play(ep).body.sources;
+    assert.equal(res[0].id, lead, sources);
+    assert.equal(res.length, 2, sources);
+    for (const src of res) {
+      if (src.id.startsWith("usenet-")) {
+        // Usenet logic: the NZB the indexer found, nothing of a torrent.
+        assert.equal(src.release.candidate.nzbUrl, BUNDLE.nzbUrl, sources);
+        assert.equal(src.release.nzbUrl, BUNDLE.nzbUrl, sources);
+        assert.equal(src.release.file, "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", sources);
+        for (const k of ["infoHash", "magnet", "torrentRef", "cachedOnly"]) assert.equal(src.release[k], undefined, `${sources} ${k}`);
+      } else {
+        // Torrent logic: One Pace's torrent from the indexer, its file from the shipped list.
+        assert.equal(src.release.candidate.torrentRef, TORRENT.torrentRef, sources);
+        assert.equal(src.release.infoHash, TORRENT.infoHash, sources);
+        assert.equal(src.release.torrentRef, TORRENT.torrentRef, sources);
+        assert.match(src.release.file, /\[A465972A\]\.mkv$/, sources);
+        for (const k of ["nzbRef", "nzbUrl"]) assert.equal(src.release[k], undefined, `${sources} ${k}`);
+        assert.equal(src.release.cachedOnly, sources === "always_cached" ? true : undefined, sources);
+      }
+    }
+  }
+});
+
+test("torrents first, and a ticket pinned to the Usenet source", () => {
+  indexers(
+    { "One Pace Romance Dawn": [BUNDLE, TORRENT] },
+    { [BUNDLE.nzbUrl]: [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2 }] },
+  );
+  const ep = episode(1, 2);
+  settings = { sources: "torrent_first" };
+  assert.deepEqual(play(ep).body.sources.map((s: any) => s.id), ["standard", "usenet-standard"]);
+  assert.deepEqual(resolve(ep, { source: "usenet-standard" }).body.sources.map((s: any) => s.id), ["usenet-standard"]);
+  assert.deepEqual(resolve(ep, { source: "standard" }).body.sources.map((s: any) => s.id), ["standard"]);
+});
+
+test("each arc is searched at most once a day", () => {
   settings = {};
   const calls = usenet({ "One Pace Romance Dawn": [SINGLE] });
   const ep = episode(1, 1);
@@ -644,7 +797,7 @@ test("each arc is searched on Usenet at most once a day", () => {
   const first = searches();
   assert.ok(first > 0);
   // Even with the cached result gone, the same day makes no new search.
-  kv.delete("usenet2:arc:1");
+  kv.delete("search3:arc:1");
   runJob(ep);
   assert.equal(searches(), first);
   advance(24 * 60 * 60 * 1000 + 1000);
@@ -829,18 +982,19 @@ test("episodes get a 16:9 image cut from their arc's poster", () => {
 });
 
 test("the preferred version comes before the preferred source type", () => {
-  const withExtended = (ep: any) => {
-    const standard = ep.hints.files[0];
-    ep.hints.files = [standard, { ...standard, variant: "extended", crc32: "ABCDEF01", file: "ext [ABCDEF01].mkv" }];
-    return ep;
+  // Romance Dawn 01 gets an extended cut in its own torrent; Usenet has only the standard cut.
+  const meta = JSON.parse(fixture("metadata.json"));
+  meta.arcs.find((a: any) => a.arc === 1).episodes.find((e: any) => e.episode === 1).files.extended = {
+    CRC32: "ABCDEF01",
+    magnetURI: "magnet:?xt=urn:btih:" + "ee".repeat(20) + "&dn=%5BOne+Pace%5D%5B1%5D+Romance+Dawn+01+Extended+%5B1080p%5D%5BABCDEF01%5D.mkv",
+    partOfBundle: false,
   };
-  // Usenet has only the standard cut of episode 1.
+  routes[METADATA] = json(meta);
+  browse({});
   settings = { sources: "usenet_first", version: "extended" };
-  usenet({ "One Pace Romance Dawn": [SINGLE] });
-  const ep = withExtended(episode(1, 1));
-  assert.equal(resolve(ep).body.pending, true);
-  runJob(ep);
-  const res = resolve(ep);
+  indexers({ "One Pace Romance Dawn": [SINGLE, TORRENT, { title: "[One Pace][1] Romance Dawn 01 Extended [1080p][ABCDEF01].mkv", torrentRef: "ref-ext", indexerId: "9" }] });
+  const ep = episode(1, 1);
+  const res = play(ep);
   assert.deepEqual(res.body.sources.map((s: any) => s.id), ["extended", "usenet-standard", "standard"]);
   assert.equal(res.body.ttlSec, 15 * 60);
   // Standard preferred: Usenet first within each version.
@@ -1352,6 +1506,30 @@ test("hidden placeholder episodes arrive as deletes", () => {
   // The Specials arc and the show changed their counts.
   assert.ok(p.upserts.some((u: any) => u.id === "arc-0"));
   assert.ok(p.upserts.some((u: any) => u.id === "one-pace"));
+});
+
+test("a sync with nothing new answers without building the library again", () => {
+  settings = { sources: "torrent" };
+  catalogGet = onePieceCatalogue();
+  const start = changesCall("").nextCursor;
+  const calls = catalogCalls.length;
+  // Nothing changed: the same cursor back, and no still lookups or item building.
+  const quiet = changesCall(start);
+  assert.deepEqual([quiet.upserts, quiet.deletes, quiet.nextCursor, quiet.complete], [[], [], start, true]);
+  assert.equal(catalogCalls.length, calls);
+  // A changed setting is a change.
+  settings = { sources: "torrent", posterSet: "official" };
+  assert.ok(changesCall(start).upserts.length > 0);
+});
+
+test("a sync whose still lookups ran out of time builds the library again next time", () => {
+  settings = { sources: "torrent" };
+  // Ether hasn't stored One Piece yet: lookups wait, so the answer can't be reused.
+  const start = changesCall("").nextCursor;
+  assert.equal(kv.get("feedcache"), undefined);
+  catalogGet = onePieceCatalogue();
+  const next = changesCall(start);
+  assert.ok(next.upserts.length > 0, "the stills arrive at the next sync");
 });
 
 test("an unknown cursor gets every item once, and a fresh cursor", () => {
