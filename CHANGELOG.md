@@ -4,7 +4,7 @@
 
 ### Changed
 
-- **Torrents come from your own indexers.** Episodes now play only from releases your indexers find, the way any title plays in Ether. The first play of an arc searches your indexers once for Usenet and torrent releases together. One Pace's own torrents are recognised by name (or info hash) and the episode's file is picked inside them, as before. You need a torrent indexer (for example nyaa) for torrents.
+- **Torrents come from your own indexers.** Episodes now play only from releases your indexers find, the way any title plays in Ether. The first play of an arc searches your indexers once for Usenet and torrent releases together. One Pace's own torrents are recognised by name (or info hash) and the episode's file is picked inside them, as before. You need a torrent indexer for torrents.
 - The plugin no longer ships torrent info hashes or builds magnet links. Its file lists are keyed by torrent name, and episodes' details in Ether carry no torrent hashes or links.
 - With no Usenet or torrent indexer enabled, plays fail at once instead of searching.
 - **Quicker syncs.** A sync with nothing new answers at once instead of building the whole library again (about 4 seconds before).
