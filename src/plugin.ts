@@ -1202,11 +1202,11 @@ type UsenetCache = { at: number; nzbs: FoundNzb[]; error?: string };
 
 // A search that has not produced a cache entry after this long is given up
 // on for this play, so a slow, stuck or refused job never blocks torrents.
-// Ether stops retrying a pending play after 25 s, so "Usenet only" answers
-// within that too, saying the search is still running; the search goes on and
-// the next play uses what it found.
+// With torrents allowed, a play waits this long for the search and then goes
+// on with torrents. "Usenet only" keeps answering pending while the search
+// runs: after 25 s Ether tells the viewer the episode is being prepared, and
+// the next play uses what the search found.
 const USENET_WAIT_MS = 18 * 1000;
-const USENET_ONLY_WAIT_MS = 20 * 1000;
 // A search with no result after this long has stopped; it runs again the next day.
 const USENET_GIVE_UP_MS = 10 * 60 * 1000;
 // release_files fetches the NZB through its indexer, which counts against
@@ -1535,6 +1535,22 @@ function arcOf(item: any): number | undefined {
   return m ? Number(m[1]) : undefined;
 }
 
+/**
+ * Whether the owner has an indexer that can return Usenet releases, from
+ * Ether's indexer listing: Newznab indexers, and built-in sites (which may be
+ * Usenet sites). Undefined when Ether can't say, so the search goes ahead.
+ */
+function hasUsenetIndexers(): boolean | undefined {
+  try {
+    const r = ether.sources.resolve({ kind: "indexers" });
+    const list = r?.indexers;
+    if (!Array.isArray(list)) return undefined;
+    return list.some((x: any) => x?.kind === "newznab" || x?.kind === "builtin");
+  } catch {
+    return undefined;
+  }
+}
+
 /** The resolver preparation job: Ether hands back the original resolve body. */
 function usenetJob(body: any): Res {
   const arc = arcOf(body.item);
@@ -1571,21 +1587,28 @@ function resolve(req: Req, body: any): Res {
   let usenet: Record<string, any>[] = [];
   if (mode !== "torrent" && arc !== undefined && (!wanted || wanted.startsWith("usenet-"))) {
     if (!usenetCache(arc)) {
-      const askedKey = `usenet2:asked:${arc}`;
-      const asked = kvGet<number>(askedKey);
-      // Ether retries a pending play for 25 s. With torrents allowed, give up
-      // on Usenet inside that window; Usenet only keeps the viewer waiting.
-      const wait = mode === "usenet" ? USENET_ONLY_WAIT_MS : USENET_WAIT_MS;
-      if (!asked || Date.now() - asked > DAY_MS) {
-        kvPut(askedKey, Date.now());
-        return ok({ pending: true, retryInMs: 3000, job: "/ether/job/usenet" });
-      }
-      if (Date.now() - asked < wait) return ok({ pending: true, retryInMs: 3000, job: "/ether/job/usenet" });
-      // The search is taking too long: go on without it this time.
-      if (mode === "usenet" && !kvGet<UsenetCache>(usenetKey(arc))) {
-        return Date.now() - asked < USENET_GIVE_UP_MS
-          ? fail(503, "usenet_searching", "Your indexers are still being searched for this arc. Try again in a minute.")
-          : fail(502, "usenet_search_failed", "The Usenet search for this arc didn't finish. It runs again tomorrow; torrents are turned off in this plugin's settings.");
+      // Ether shows the plugin's error messages only in its logs: the viewer
+      // sees "not available" for a 404 (which Ether also remembers for the
+      // item), "temporarily unavailable" for other errors, and "being
+      // prepared" for a play still pending after 25 s.
+      if (hasUsenetIndexers() === false) {
+        // Nothing to search: no wait, and no search job.
+        if (mode === "usenet") {
+          return fail(502, "no_usenet_indexers", "No Usenet indexers are enabled in Ether. Torrents are turned off in this plugin's settings.");
+        }
+      } else {
+        const askedKey = `usenet2:asked:${arc}`;
+        const asked = kvGet<number>(askedKey);
+        const wait = mode === "usenet" ? USENET_GIVE_UP_MS : USENET_WAIT_MS;
+        if (!asked || Date.now() - asked > DAY_MS) {
+          kvPut(askedKey, Date.now());
+          return ok({ pending: true, retryInMs: 3000, job: "/ether/job/usenet" });
+        }
+        if (Date.now() - asked < wait) return ok({ pending: true, retryInMs: 3000, job: "/ether/job/usenet" });
+        // The search is taking too long: go on without it this time.
+        if (mode === "usenet" && !kvGet<UsenetCache>(usenetKey(arc))) {
+          return fail(502, "usenet_search_failed", "The Usenet search for this arc didn't finish. It runs again tomorrow; torrents are turned off in this plugin's settings.");
+        }
       }
     }
     usenet = usenetSourcesFor(arc, sorted, episodeOf(item));
@@ -1618,8 +1641,10 @@ function resolve(req: Req, body: any): Res {
       }
       return fail(404, "no_usenet_release", "Your indexers have no Usenet release of this episode. Torrents are turned off in this plugin's settings.");
     }
+    // Temporary (the bundle's file list isn't known yet), so not a 404, which
+    // Ether would remember as "not available".
     return fail(
-      404,
+      502,
       "file_unknown",
       "This episode is inside an arc bundle whose file list is not known yet. Try again after your debrid service has the torrent.",
     );

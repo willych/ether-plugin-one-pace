@@ -214,7 +214,8 @@ test("a bundle file that cannot be found is refused, not guessed", () => {
   delete ep.hints.files[0].file;
   releaseFiles = () => ({ candidates: [{ files: [{ index: 0, path: "other [00000000].mkv" }] }] });
   const res = resolve(ep);
-  assert.equal(res.status, 404);
+  // Temporary, so not a 404 that Ether would remember as "not available".
+  assert.equal(res.status, 502);
   assert.equal(res.body.error.code, "file_unknown");
 });
 
@@ -513,17 +514,59 @@ test("a search that never finishes stops blocking torrents", () => {
   const res = resolve(ep);
   assert.equal(res.status, 200);
   assert.deepEqual(res.body.sources.map((s: any) => s.id), ["standard"]);
-  // Usenet only says the search is still running, within Ether's 25 s wait.
+  // Usenet only stays pending while the search runs, so Ether tells the
+  // viewer the episode is being prepared.
   settings = { sources: "usenet" };
-  kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 10_000));
+  kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 5 * 60_000));
   assert.equal(resolve(ep).body.pending, true);
-  kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 21_000));
-  const searching = resolve(ep);
-  assert.equal(searching.status, 503);
-  assert.equal(searching.body.error.code, "usenet_searching");
-  // A search with nothing to show after 10 minutes has stopped.
+  // A search with nothing to show after 10 minutes has stopped: a temporary
+  // error, not a 404 that Ether would remember.
   kv.set("usenet2:asked:1", JSON.stringify(Date.now() - 11 * 60_000));
-  assert.equal(resolve(ep).body.error.code, "usenet_search_failed");
+  const failed = resolve(ep);
+  assert.equal(failed.status, 502);
+  assert.equal(failed.body.error.code, "usenet_search_failed");
+});
+
+/** Ether's indexer listing, with whatever else the test's source mock answers. */
+function withIndexers(kinds: string[]) {
+  const searches: any[] = [];
+  const inner = releaseFiles;
+  releaseFiles = (q) => {
+    if (q.kind === "indexers") return { indexers: kinds.map((kind, i) => ({ indexerId: String(i), indexer: `Indexer ${i}`, kind })) };
+    if (q.kind === "indexer_search") searches.push(q);
+    return inner(q);
+  };
+  return searches;
+}
+
+test("with no Usenet indexers, the first play doesn't wait for a search", () => {
+  settings = {};
+  usenet({});
+  const searches = withIndexers(["torznab", "stremio"]);
+  const ep = episode(1, 2);
+  const res = resolve(ep);
+  assert.equal(res.body.pending, undefined);
+  assert.deepEqual(res.body.sources.map((s: any) => s.id), ["standard"]);
+  assert.equal(searches.length, 0);
+});
+
+test("Usenet only with no Usenet indexers fails at once", () => {
+  settings = { sources: "usenet" };
+  usenet({});
+  withIndexers([]);
+  const res = resolve(episode(1, 2));
+  assert.equal(res.status, 502);
+  assert.equal(res.body.error.code, "no_usenet_indexers");
+});
+
+test("a Newznab or built-in indexer means Usenet is searched", () => {
+  settings = {};
+  usenet({});
+  withIndexers(["torznab", "newznab"]);
+  assert.equal(resolve(episode(1, 2)).body.pending, true);
+  kv.clear();
+  withIndexers(["builtin"]);
+  assert.equal(resolve(episode(1, 2)).body.pending, true);
 });
 
 test("Usenet only says when the search itself failed", () => {

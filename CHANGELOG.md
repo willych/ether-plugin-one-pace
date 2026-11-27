@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.2
+
+### Changed
+
+- **No Usenet indexers, no wait.** When no Usenet indexer is enabled in Ether, the plugin skips the Usenet search, so the first play of an arc starts at once from torrents. With **Usenet only**, the play fails at once instead of waiting for a search.
+
+### Fixed
+
+- **Usenet only** while the search runs: the play stays pending, so Ether shows the episode as being prepared. 1.0.1 gave up after 20 seconds with an error, which Ether's apps showed as "temporarily unavailable".
+- An episode inside a multi-episode bundle torrent whose file isn't known yet no longer answers "not found". Ether remembered that answer as "not available"; the episode is now tried again at the next play.
+- The 1.0.1 notes said **Usenet only** explains why a play can't start. That explanation is only in the plugin's log; Ether's apps show their own message.
+
 ## 1.0.1
 
 ### New
@@ -16,7 +28,7 @@
 - **Preferred version** now defaults to `Extended cut`.
 - **Update catalogue** still defaults to `Daily`. **Update time** is now in UTC, and the **Time zone** setting is gone.
 - Arc poster crops for episodes sit lower and are zoomed in, so the poster's border and title no longer show.
-- **Usenet only** now explains why a play can't start: the search is still running, the search failed (with the indexer's error), or your indexers have no release of the episode. It answers before Ether stops waiting (25 seconds), where 1.0.0 could leave the play to time out.
+- **Usenet only** records why a play can't start in the plugin's log: the search is still running, the search failed (with the indexer's error), or your indexers have no release of the episode. Ether's apps show their own message, not the plugin's.
 
 ### Fixed
 
