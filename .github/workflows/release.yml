@@ -16,7 +16,7 @@ env:
   # local build of the same commit byte for byte; also checked with the
   # latest Ether and with the release the ether-plugins marketplace uses.
   ETHER_VERSION: "0.3.22"
-  LATEST_ETHER: "0.3.23"
+  LATEST_ETHER: "0.3.35"
   MARKETPLACE_ETHER: "0.3.21"
   PLUGIN_ID: com.willych.onepace.catalogue
   # The oldest Ether this plugin is tested on (`ether plugin publish` writes 0.3.14).
@@ -40,17 +40,12 @@ jobs:
       - name: Download the Ether CLIs
         run: |
           # Outside the plugin folder, so the package holds only the sources.
-          for v in "$ETHER_VERSION" "$LATEST_ETHER" "$MARKETPLACE_ETHER"; do
-            base="https://github.com/braedonsaunders/ether/releases/download/v$v"
-            dir="$RUNNER_TEMP/ether-$v"
-            mkdir -p "$dir"
-            curl -fsSL -o "$dir/ether-linux-amd64" "$base/ether-linux-amd64"
-            curl -fsSL -o "$dir/checksums.txt" "$base/checksums.txt"
-            (cd "$dir" && grep ' ether-linux-amd64$' checksums.txt | sha256sum -c - && chmod +x ether-linux-amd64)
-          done
-          echo "ETHER=$RUNNER_TEMP/ether-$ETHER_VERSION/ether-linux-amd64" >> "$GITHUB_ENV"
-          echo "ETHER_LATEST=$RUNNER_TEMP/ether-$LATEST_ETHER/ether-linux-amd64" >> "$GITHUB_ENV"
-          echo "ETHER_MARKETPLACE=$RUNNER_TEMP/ether-$MARKETPLACE_ETHER/ether-linux-amd64" >> "$GITHUB_ENV"
+          pack=$(sh .github/fetch-ether.sh "$ETHER_VERSION" "$RUNNER_TEMP/ether-$ETHER_VERSION")
+          latest=$(sh .github/fetch-ether.sh "$LATEST_ETHER" "$RUNNER_TEMP/ether-$LATEST_ETHER")
+          marketplace=$(sh .github/fetch-ether.sh "$MARKETPLACE_ETHER" "$RUNNER_TEMP/ether-$MARKETPLACE_ETHER")
+          echo "ETHER=$pack" >> "$GITHUB_ENV"
+          echo "ETHER_LATEST=$latest" >> "$GITHUB_ENV"
+          echo "ETHER_MARKETPLACE=$marketplace" >> "$GITHUB_ENV"
       - name: Check, test and pack
         run: |
           "$ETHER" plugin check .

@@ -16,8 +16,8 @@ jobs:
       matrix:
         # 0.3.21: the release the ether-plugins marketplace checks packages
         # with (its ETHER_REF). 0.3.22: the oldest Ether the plugin supports
-        # (minEther), which packs releases. 0.3.23: the latest Ether.
-        ether: ["0.3.21", "0.3.22", "0.3.23"]
+        # (minEther), which packs releases. 0.3.35: the latest Ether.
+        ether: ["0.3.21", "0.3.22", "0.3.35"]
     name: Ether ${{ matrix.ether }}
     steps:
       - uses: actions/checkout@v5
@@ -29,15 +29,10 @@ jobs:
       - name: Offline tests
         run: npm test
       - name: Download the Ether CLI
+        # Outside the plugin folder, so nothing extra sits beside the sources.
         run: |
-          base="https://github.com/braedonsaunders/ether/releases/download/v${{ matrix.ether }}"
-          # Outside the plugin folder, so nothing extra sits beside the sources.
-          cd "$RUNNER_TEMP"
-          curl -fsSL -o ether-linux-amd64 "$base/ether-linux-amd64"
-          curl -fsSL -o checksums.txt "$base/checksums.txt"
-          grep ' ether-linux-amd64$' checksums.txt | sha256sum -c -
-          chmod +x ether-linux-amd64
-          echo "ETHER=$RUNNER_TEMP/ether-linux-amd64" >> "$GITHUB_ENV"
+          bin=$(sh .github/fetch-ether.sh "${{ matrix.ether }}" "$RUNNER_TEMP/ether")
+          echo "ETHER=$bin" >> "$GITHUB_ENV"
       - name: Conformance check
         run: $ETHER plugin check .
       - name: Fixture tests in Ether's runtime

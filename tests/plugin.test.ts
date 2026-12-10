@@ -446,7 +446,9 @@ test("a first sync without the API reports an upstream error, then retries after
   routes[METADATA] = () => ({ status: 503, body: "" });
   const res = browse({});
   assert.equal(res.status, 502);
-  assert.equal(res.body.error.code, "upstream");
+  // Ether's code for a temporary upstream failure, so it retries and doesn't switch the plugin off.
+  assert.equal(res.body.error.code, "upstream_unavailable");
+  assert.equal(res.body.error.retryable, true);
   assert.equal(browse({}).status, 502);
   assert.equal(fetched.filter((u) => u === METADATA).length, 1);
   routes[METADATA] = file("metadata.json");
@@ -817,6 +819,58 @@ test("with a debrid service, torrents play as before", () => {
   withDebrid(true);
   settings = {};
   assert.deepEqual(play(episode(1, 2)).body.sources.map((s: any) => s.id), ["usenet-standard", "standard"]);
+});
+
+test("a copy Ether refused is replaced by the next one", () => {
+  settings = { sources: "usenet_first", version: "standard" };
+  // Two posts of Romance Dawn 02 with its CRC32, and the arc bundle.
+  const first = { title: "[One Pace][2] Romance Dawn 02 [1080p][A465972A]", nzbRef: "ref-a", indexerId: "7" };
+  const second = { title: "[One Pace][2] Romance Dawn 02 [1080p][A465972A]", nzbRef: "ref-b", indexerId: "8" };
+  indexers({ "One Pace Romance Dawn": [first, second, TORRENT] });
+  const ep = episode(1, 2);
+  const res = play(ep).body.sources;
+  assert.deepEqual(res.map((s: any) => [s.id, s.release.nzbRef || s.release.torrentRef]), [
+    ["usenet-standard", "ref-a"],
+    ["standard", "ref-torrent-dawn"],
+  ]);
+  // Ether couldn't open the first post: the second takes its place, under its own id.
+  const retry = resolve(ep, { client: { exclude: ["usenet-standard"], host_refused: ["usenet-standard"] } }).body.sources;
+  assert.deepEqual(retry.map((s: any) => [s.id, s.release.nzbRef || s.release.torrentRef]), [
+    ["usenet-standard-alt1", "ref-b"],
+    ["standard", "ref-torrent-dawn"],
+  ]);
+  // With both posts refused, only the torrent is left.
+  const last = resolve(ep, { client: { exclude: ["usenet-standard", "usenet-standard-alt1"] } }).body.sources;
+  assert.deepEqual(last.map((s: any) => s.id), ["standard"]);
+  // A ticket pinned to the Usenet source still gets a Usenet copy.
+  const pinned = resolve(ep, { source: "usenet-standard", client: { exclude: ["usenet-standard"] } }).body.sources;
+  assert.deepEqual(pinned.map((s: any) => s.id), ["usenet-standard-alt1"]);
+});
+
+test("NZBs are listed without the content probe, and again with it when archives hide the episode", () => {
+  settings = { sources: "usenet_first" };
+  const archived = { title: "One Pace Romance Dawn 1080p", nzbRef: "ref-rar", indexerId: "7" };
+  const calls: any[] = [];
+  releaseFiles = (q) => {
+    calls.push(q);
+    if (q.kind === "indexer_search") return { candidates: q.query === "One Pace Romance Dawn" ? [BUNDLE, archived] : [] };
+    if (q.kind === "release_files" && q.candidate.nzbUrl === BUNDLE.nzbUrl) {
+      return { candidates: [{ files: [{ index: 1, path: "[One Pace][2] Romance Dawn 02 [1080p][A465972A].mkv", size: 2 }] }] };
+    }
+    if (q.kind === "release_files" && q.candidate.nzbRef === "ref-rar") {
+      // Without the probe the archive's contents aren't listed.
+      const members = q.skipProbe ? undefined : [{ index: 0, path: "[One Pace][3] Romance Dawn 03 [1080p][2DEB2701].mkv" }];
+      return { candidates: [{ files: [{ index: 0, path: "abc.part01.rar", size: 1, ...(members ? { members } : {}) }] }] };
+    }
+    throw new Error("unexpected " + q.kind);
+  };
+  play(episode(1, 2));
+  const listings = calls.filter((q) => q.kind === "release_files");
+  // The bundle's file names were readable: one listing, without the probe.
+  assert.deepEqual(listings.filter((q) => q.candidate.nzbUrl === BUNDLE.nzbUrl).map((q) => !!q.skipProbe), [true]);
+  // The archive post was listed again with the probe, and its episode found.
+  assert.deepEqual(listings.filter((q) => q.candidate.nzbRef === "ref-rar").map((q) => !!q.skipProbe), [true, false]);
+  assert.equal(resolve(episode(1, 3)).body.sources[0].release.fileHint, "[One Pace][3] Romance Dawn 03 [1080p][2DEB2701].mkv");
 });
 
 test("torrents first, and a ticket pinned to the Usenet source", () => {

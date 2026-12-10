@@ -57,7 +57,7 @@ ether plugin test .
 ether plugin pack -o com.willych.onepace.catalogue-<version>.etherpkg .
 ```
 
-To try a build, upload the `.etherpkg` on an Ether server of your own under **Server › Plugins › Add**, not on a server other people use. Offline tests can't show that playback works: play an episode with a Usenet and a torrent indexer set up, then read the plugin's log.
+To try a build, upload the `.etherpkg` on an Ether server of your own under **Server › Plugins › Add**, or, if One Pace is already installed there, with **Update from file…** in its menu (Ether 0.3.32 or later), which keeps its settings and stored data. Use a server of your own, not one other people use. Offline tests can't show that playback works: play an episode with a Usenet and a torrent indexer set up, then read the plugin's log.
 
 ## Wording
 
@@ -90,7 +90,7 @@ A torrent missing from the list still plays: its file is found by CRC32 in a lis
 
 Versions follow SemVer, in small steps: most releases are a patch. Add the changes to `CHANGELOG.md` under the new version, with upgrade notes when settings or behaviour change for existing owners.
 
-`.github/workflows/ci.yml` runs the offline tests, `ether plugin check` and `ether plugin test` on every push and pull request, with Ether 0.3.23 (the latest), 0.3.22 (the oldest the plugin supports, which packs releases) and 0.3.21, the release the marketplace checks packages with. The Ether CLI is downloaded from Ether's releases and checked against their SHA-256.
+`.github/workflows/ci.yml` runs the offline tests, `ether plugin check` and `ether plugin test` on every push and pull request, with Ether 0.3.35 (the latest), 0.3.22 (the oldest the plugin supports, which packs releases) and 0.3.21, the release the marketplace checks packages with. The Ether CLI is downloaded from Ether's releases and checked against their SHA-256.
 
 To release, bump `version` in `manifest.json` and `package.json`, commit, and push a tag with that version:
 

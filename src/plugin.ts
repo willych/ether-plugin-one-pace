@@ -1435,34 +1435,49 @@ function episodeRef(arc: number, episode: number | undefined): EpisodeRef | unde
   return { arcTitle: arcInfo.title, episode, hasExtended: e.files.some((f) => f.variant === "extended") };
 }
 
-/** The episode's playable sources of one kind from the arc's search, one per version. */
-function sourcesFor(arc: number, files: StoredFile[], episode: number | undefined, kind: ReleaseKind): Record<string, any>[] {
+// Copies of one version and kind offered in turn when Ether refuses one.
+const MAX_ALTERNATIVES = 4;
+
+/**
+ * A source's stable id: "standard" or "usenet-standard" for the best copy of
+ * a version, then "-alt1", "-alt2"... for the next ones, in the order the
+ * arc's search stored them. Ether names refused copies by these ids.
+ */
+const sourceId = (kind: ReleaseKind, variant: Variant, n: number) =>
+  `${kind === "usenet" ? "usenet-" : ""}${variant}${n ? `-alt${n}` : ""}`;
+
+/**
+ * The episode's playable sources of one kind from the arc's search, one per
+ * version: the best copy that Ether hasn't refused (`exclude`), so a refused
+ * copy is replaced by the next one during the same press of Play.
+ */
+function sourcesFor(arc: number, files: StoredFile[], episode: number | undefined, kind: ReleaseKind, exclude: Set<string> = new Set()): Record<string, any>[] {
   const cache = searchCache(arc) || kvGet<SearchCache>(searchKey(arc));
   const found = (cache?.found || []).filter((x) => x.kind === kind);
   const ref = episodeRef(arc, episode);
   const out: Record<string, any>[] = [];
   for (const f of files) {
-    // A release matched by CRC32, file name or torrent wins over one matched
-    // only by name (often an older encode), wherever it is in the results.
-    let best: { found: FoundRelease; m: ReleaseMatch } | undefined;
+    // Releases matched by CRC32, file name or torrent come before ones
+    // matched only by name (often an older encode), wherever they are in the
+    // results.
+    const copies: Array<{ found: FoundRelease; m: ReleaseMatch }> = [];
     for (const exactOnly of [true, false]) {
       for (const x of found) {
+        if (copies.length >= MAX_ALTERNATIVES || copies.some((c) => c.found === x)) continue;
         const m = matchFile(x, f, ref, exactOnly);
-        if (m) {
-          best = { found: x, m };
-          break;
-        }
+        if (m) copies.push({ found: x, m });
       }
-      if (best) break;
     }
-    if (!best) continue;
+    const n = copies.findIndex((_, i) => !exclude.has(sourceId(kind, f.variant, i)));
+    if (n < 0) continue;
+    const best = copies[n];
     const { m } = best;
     const release = releaseOf(best.found);
     if (m.file) release.file = m.file;
     if (m.fileHint) release.fileHint = m.fileHint;
     const name = (m.fileHint || m.file || f.file || "").toLowerCase();
     const source: Record<string, any> = {
-      id: kind === "usenet" ? `usenet-${f.variant}` : f.variant,
+      id: sourceId(kind, f.variant, n),
       label: `One Pace ${VARIANT_LABEL[f.variant].toLowerCase()}`,
       pattern: "release",
       mime: name.endsWith(".mp4") || name.endsWith(".m4v") ? "video/mp4" : "video/x-matroska",
@@ -1632,15 +1647,28 @@ function discoverReleases(arc: number): SearchCache {
   for (const kind of wantKinds) {
     for (const c of pickListings(bundles[kind], arcHasExtended)) {
       try {
-        const r = ether.sources.resolve({ kind: "release_files", candidate: c });
-        const list = (Array.isArray(r) ? r : r?.candidates || []) as Record<string, any>[];
-        const listed: ReleaseFile[] = (list[0]?.files || []).map((y: any) => {
-          const out: ReleaseFile = { index: Number(y.index), path: text(y.path) };
-          if (typeof y.size === "number") out.size = y.size;
-          if (y.sizeApproximate) out.sizeApproximate = true;
-          if (Array.isArray(y.members) && y.members.length) out.members = y.members.map((m: any) => ({ path: text(m.path) }));
-          return out;
-        });
+        const listFiles = (skipProbe: boolean): ReleaseFile[] => {
+          const q: Record<string, unknown> = { kind: "release_files", candidate: c };
+          // NZBs: list straight from the NZB when its file names are readable
+          // (Ether 0.3.29 and later), instead of reading every file's first article.
+          if (skipProbe) q.skipProbe = true;
+          const r = ether.sources.resolve(q);
+          const list = (Array.isArray(r) ? r : r?.candidates || []) as Record<string, any>[];
+          return (list[0]?.files || []).map((y: any) => {
+            const out: ReleaseFile = { index: Number(y.index), path: text(y.path) };
+            if (typeof y.size === "number") out.size = y.size;
+            if (y.sizeApproximate) out.sizeApproximate = true;
+            if (Array.isArray(y.members) && y.members.length) out.members = y.members.map((m: any) => ({ path: text(m.path) }));
+            return out;
+          });
+        };
+        let listed = listFiles(kind === "usenet");
+        // Without the probe, the files inside a posted archive aren't listed:
+        // when no file matches and there are archives, list again with it.
+        const ARCHIVE_RE = /\.(rar|7z|zip|r\d\d|\d{3})$/i;
+        const anyMatch = (list: ReleaseFile[]) =>
+          list.some((y) => episodes.some((e, i) => e.files.some((f) => fileCouldMatch({ kind, candidate: c, title: text(c.title) }, y, f, refs[i]))));
+        if (kind === "usenet" && !anyMatch(listed) && listed.some((y) => ARCHIVE_RE.test(y.path) && !y.members)) listed = listFiles(false);
         const x: FoundRelease = { kind, candidate: c, title: text(c.title), files: listed };
         // Keep only the files that could be one of the arc's episodes: a
         // listing can hold thousands, and the rest are never used.
@@ -1792,8 +1820,10 @@ function resolve(req: Req, body: any): Res {
   // order, so the other kind still follows.
   const usenetFirst = mode !== "torrent_first" && mode !== "always_cached";
   const kindFirst = mode === "always_usenet" || mode === "always_cached";
-  let sources = kinds.flatMap((k) => sourcesFor(arc, sorted, episode, k));
-  const variantOf = (s: Record<string, any>) => String(s.id).replace(/^usenet-/, "") as Variant;
+  // Copies Ether refused, or was told to leave out, this press of Play.
+  const exclude = new Set<string>(Array.isArray(body.client?.exclude) ? body.client.exclude.map((x: unknown) => text(x)) : []);
+  let sources = kinds.flatMap((k) => sourcesFor(arc, sorted, episode, k, exclude));
+  const variantOf = (s: Record<string, any>) => String(s.id).replace(/^usenet-/, "").replace(/-alt\d+$/, "") as Variant;
   const kindRank = (s: Record<string, any>) => (String(s.id).startsWith("usenet-") === usenetFirst ? 0 : 1);
   const rank = (s: Record<string, any>) => (kindFirst ? kindRank(s) * 10 + order(variantOf(s)) : order(variantOf(s)) * 2 + kindRank(s));
   sources = sources.sort((a, b) => rank(a) - rank(b));
@@ -1805,7 +1835,7 @@ function resolve(req: Req, body: any): Res {
   // itself. Tiers keep the versions in order.
   if (mode === "ether_order") for (const s of sources) s.tier = order(variantOf(s));
   if (mode === "always_cached") for (const s of sources) if (!String(s.id).startsWith("usenet-")) s.release.cachedOnly = true;
-  if (wanted) sources = sources.filter((s) => s.id === wanted);
+  if (wanted) sources = sources.filter((s) => s.id === wanted || String(s.id).replace(/-alt\d+$/, "") === wanted);
   if (!sources.length) {
     const error = kvGet<SearchCache>(searchKey(arc))?.error;
     if (error) return fail(502, "search_failed", `The search for this arc's releases failed: ${error}. It runs again tomorrow.`);
@@ -1941,7 +1971,9 @@ export function handle(req: Req): Res {
   } catch (e) {
     const message = String((e as Error)?.message || e);
     ether.log("One Pace: " + path + ": " + message);
-    return fail(502, "upstream", "One Pace data is unavailable: " + message);
+    // Ether's code for a temporary upstream failure: the console shows the
+    // reason, retries later, and doesn't count it toward switching the plugin off.
+    return { status: 502, body: { error: { code: "upstream_unavailable", message: "One Pace data is unavailable: " + message, retryable: true } } };
   }
 }
 
