@@ -47,8 +47,10 @@ type PosterSet = (typeof POSTER_SETS)[number];
 const DEFAULT_POSTER_SET: PosterSet = "piratezekk";
 // Ether only takes artwork as TMDB paths or public http(s) links, which Ether
 // fetches itself, so the images can't ship inside the plugin. Posters link
-// straight to the files in the OnePacerr repository on GitHub
-// (raw.githubusercontent.com); the plugin itself never contacts GitHub.
+// straight to copies of OnePacerr's poster sets (MIT) kept on this plugin's
+// own `posters` branch on GitHub (raw.githubusercontent.com), so a poster
+// renamed or removed upstream doesn't break a link. The plugin itself never
+// contacts GitHub.
 // `v` is the file's Git blob id, so a poster changed on GitHub gets a new
 // link (GitHub ignores the query).
 //
@@ -58,7 +60,7 @@ const DEFAULT_POSTER_SET: PosterSet = "piratezekk";
 // Plex URL, so apps fetch it again instead of showing a cached blank. 2: posters
 // were blank in Plex grids with Ether 0.3.21 and earlier.
 const POSTER_GENERATION = 2;
-const POSTER_PATH = (set: PosterSet, name: string) => `raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${encodeURIComponent(name)}`;
+const POSTER_PATH = (set: PosterSet, name: string) => `raw.githubusercontent.com/willych/ether-plugin-one-pace/posters/${set}/${encodeURIComponent(name)}`;
 const posterVersion = (sha?: string) => (sha && /^[0-9a-f]{7,40}$/.test(sha) ? `v=${sha.slice(0, 12)}&` : "");
 const POSTER_FILE = (set: PosterSet, name: string, sha?: string) => `https://${POSTER_PATH(set, name)}?${posterVersion(sha)}g=${POSTER_GENERATION}`;
 

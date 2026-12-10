@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/plugin.test.ts",
-    "update-data": "node scripts/update-data.mjs"
+    "update-data": "node scripts/update-data.mjs",
+    "sync-posters": "node scripts/sync-posters.mjs"
   },
   "license": "MIT"
 }

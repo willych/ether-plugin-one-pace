@@ -27,8 +27,9 @@ Leave out indexer names you'd rather not share, API keys and links.
 - `src/plugin.ts`: the whole plugin, a hosted TypeScript plugin that Ether compiles and runs in QuickJS. Its sections, in order: the catalogue (OnePacerr's metadata, kept in KV and refreshed on the **Update catalogue** schedule), items and browse, the change feed, episode images, playback (the per-arc indexer search and release matching), resolve, and the console page.
 - `manifest.json`, `settings.schema.json` and `i18n/en.json`: the plugin's identity, permissions, settings and every visible string.
 - `data/filelists.json`: the files inside One Pace's torrents, keyed by torrent name, so an episode's file in an arc bundle is known without opening it.
-- `data/posters.json`: each poster set's files with their Git blob ids. A poster's link carries its blob id, so a poster changed on GitHub gets a new link.
-- `scripts/update-data.mjs`: rebuilds `data/` from the one-pace-api and OnePacerr repositories. `scripts/data-format.mjs` holds the formats, shared with the tests.
+- `data/posters.json`: each poster set's files with their Git blob ids, listed from the `posters` branch. A poster's link carries its blob id, so a poster changed on GitHub gets a new link.
+- The `posters` branch: unchanged copies of OnePacerr's poster sets (MIT, with its license), which the poster links point to. It holds only images, so they never end up in the plugin package.
+- `scripts/update-data.mjs`: rebuilds `data/` from the one-pace-api repository and the `posters` branch. `scripts/sync-posters.mjs` copies new and changed posters from OnePacerr into a checkout of the `posters` branch. `scripts/data-format.mjs` holds the formats, shared with the tests.
 - `tests/plugin.test.ts`: offline tests that replay recorded OnePacerr data (`tests/fixtures/`) through the handler with a mocked Ether host, including a fake indexer.
 - `tests/fixtures.json`: the recorded cases `ether plugin test` runs in Ether's own runtime, offline.
 
@@ -72,11 +73,16 @@ Keep the README in step with behaviour: settings, how it works, permissions and 
 
 ## Data
 
-Refresh `data/` before a release, so new torrents and posters are included:
+Before a release, copy any new or changed posters from OnePacerr to the `posters` branch, then refresh `data/`, so new torrents and posters are included:
 
 ```sh
+git worktree add ../one-pace-posters posters
+npm run sync-posters -- ../one-pace-posters
+# commit and push the posters branch if anything was copied, then:
 npm run update-data
 ```
+
+Push the `posters` branch before releasing a version that lists a new poster, or its link won't load. Posters removed upstream are kept, so older versions' links keep working.
 
 A torrent missing from the list still plays: its file is found by CRC32 in a listing at play time.
 

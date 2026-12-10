@@ -20,9 +20,9 @@ let catalogCalls: string[];
 const json = (body: unknown) => () => ({ status: 200, body: JSON.stringify(body) });
 const file = (name: string) => () => ({ status: 200, body: fixture(name) });
 
-// The link the plugin gives Ether for a poster: the file on GitHub.
+// The link the plugin gives Ether for a poster: its copy on the plugin's own `posters` branch.
 const poster = (set: string, file: string, sha?: string) =>
-  `https://raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${file}?` + (sha ? `v=${sha.slice(0, 12)}&` : "") + "g=2";
+  `https://raw.githubusercontent.com/willych/ether-plugin-one-pace/posters/${set}/${file}?` + (sha ? `v=${sha.slice(0, 12)}&` : "") + "g=2";
 
 // The lists shipped with the plugin, built from the recorded one-pace-api
 // files the same way scripts/update-data.mjs builds data/.
@@ -978,7 +978,7 @@ test("a sync cut off after fetching but before storing fetches again next time",
 test("every poster and episode image links straight to GitHub or TMDB, with no image service between", () => {
   const arcs = browse({ parentId: "one-pace" }).body.items;
   for (const a of arcs.filter((x: any) => x.art)) {
-    assert.match(a.art[0].url, /^https:\/\/raw\.githubusercontent\.com\/eltharynd\/OnePacerr\/main\/posters\/piratezekk\/Season\d+\.(png|jpg)\?g=2$/);
+    assert.match(a.art[0].url, /^https:\/\/raw\.githubusercontent\.com\/willych\/ether-plugin-one-pace\/posters\/piratezekk\/Season\d+\.(png|jpg)\?g=2$/);
   }
   assert.match(browse({}).body.items[0].art[0].url, /^https:\/\/raw\.githubusercontent\.com\//);
   const all = JSON.stringify(browse({ level: "episode", limit: 100 }).body);

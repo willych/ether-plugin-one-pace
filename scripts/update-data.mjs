@@ -20,7 +20,9 @@ const files = buildFileLists(await json(CDN("one-pace-api", "pre-processed/magne
   await json(CDN("one-pace-api", "pre-processed/shaved.json")),
 ]);
 const posters = {};
-for (const set of SETS) posters[set] = buildPosterList(await json(`https://api.github.com/repos/eltharynd/OnePacerr/contents/posters/${set}?ref=main`));
+// The posters the plugin links to: its own copies on the `posters` branch
+// (scripts/sync-posters.mjs fills them from OnePacerr).
+for (const set of SETS) posters[set] = buildPosterList(await json(`https://api.github.com/repos/willych/ether-plugin-one-pace/contents/${set}?ref=posters`));
 
 const at = new Date().toISOString();
 writeFileSync(new URL("../data/filelists.json", import.meta.url), JSON.stringify({ at, files }) + "\n");
