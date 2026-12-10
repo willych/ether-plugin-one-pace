@@ -7,7 +7,7 @@ Thanks for helping with the One Pace plugin for Ether. Bug reports, fixes and ne
 These keep the plugin listable in the [Ether plugin marketplace](https://github.com/braedonsaunders/ether-plugins). A change that breaks one won't be merged.
 
 - **The owner brings their own sources.** Episodes play only from releases the owner's indexers find, through Ether's Usenet and debrid pipelines. The plugin never ships torrent info hashes, magnet links or NZB links, and never builds one. `data/filelists.json` is keyed by torrent name for that reason, and episode hints carry no hashes or links. Hashes from the OnePacerr API are used only to recognise One Pace's torrents among the owner's search results.
-- **One network host.** The plugin only contacts `onepacerr.com`. Posters are links through wsrv.nl that Ether fetches itself, and anime stills come from Ether's own catalogue. A new host is a new permission and needs a good reason.
+- **One network host.** The plugin only contacts `onepacerr.com`. Posters are links to GitHub (`raw.githubusercontent.com`) and episode crops are links through wsrv.nl, which Ether fetches itself, and anime stills come from Ether's own catalogue. A new host is a new permission and needs a good reason.
 - **Minimum permissions.** `network: onepacerr.com`, `sources: search` and `catalog: read`, and the `ui` capability for the console page. Explain any change in the pull request.
 - **Bounded work.** Indexer searches run once per arc per day, in a job, only when someone plays an episode; never as a library-wide sweep. Keep requests to OnePacerr, indexers and Ether's catalogue capped as they are now.
 

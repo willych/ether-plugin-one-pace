@@ -7,6 +7,7 @@
 - **Another copy when one won't open.** When Ether can't open a release and asks again during the same press of Play (Ether 0.3.30 or later), the plugin offers the next matching release instead of the same one. Each version keeps up to four copies of each kind from the arc's search.
 - **Clearer errors.** When OnePacerr can't be reached, Ether shows the reason on the library and the plugin's page, retries later, and doesn't count it toward switching the plugin off.
 - **Faster Usenet listings.** Multi-episode posts are listed straight from the NZB when their file names are readable (Ether 0.3.29 or later). A post whose episode is inside an archive is listed again in full.
+- **Posters link straight to GitHub.** Show and arc posters are links to their files on `raw.githubusercontent.com` instead of the wsrv.nl image cache. Episodes' arc poster pieces still go through wsrv.nl, which cuts them. Plex apps fetch every poster again once, under its new link.
 - **Updating.** The README explains **Update from file…** (Ether 0.3.32 or later), which keeps the plugin's settings and stored data.
 - Tested with Ether 0.3.35.
 

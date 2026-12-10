@@ -20,9 +20,12 @@ let catalogCalls: string[];
 const json = (body: unknown) => () => ({ status: 200, body: JSON.stringify(body) });
 const file = (name: string) => () => ({ status: 200, body: fixture(name) });
 
-// The link the plugin gives Ether for a poster (through the wsrv.nl image cache).
+// The link the plugin gives Ether for a poster: the file on GitHub.
 const poster = (set: string, file: string, sha?: string) =>
-  `https://wsrv.nl/?url=raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${file}&maxage=1y` + (sha ? `&v=${sha.slice(0, 12)}` : "") + "&g=2";
+  `https://raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${file}?` + (sha ? `v=${sha.slice(0, 12)}&` : "") + "g=2";
+// The link for an episode's arc poster crop: the same file, cut by the wsrv.nl image cache.
+const posterCropped = (set: string, file: string, crop: string) =>
+  `https://wsrv.nl/?url=raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${file}&maxage=1y&g=2` + crop;
 
 // The lists shipped with the plugin, built from the recorded one-pace-api
 // files the same way scripts/update-data.mjs builds data/.
@@ -975,11 +978,13 @@ test("a sync cut off after fetching but before storing fetches again next time",
 
 // ---------- posters and the update schedule ----------
 
-test("poster links go through the wsrv.nl image cache, which Ether caches for a year", () => {
+test("posters link straight to GitHub, and only the episode crops go through wsrv.nl", () => {
   const arcs = browse({ parentId: "one-pace" }).body.items;
   for (const a of arcs.filter((x: any) => x.art)) {
-    assert.match(a.art[0].url, /^https:\/\/wsrv\.nl\/\?url=raw\.githubusercontent\.com\/eltharynd\/OnePacerr\/main\/posters\/piratezekk\/Season\d+\.(png|jpg)&maxage=1y&g=2$/);
+    assert.match(a.art[0].url, /^https:\/\/raw\.githubusercontent\.com\/eltharynd\/OnePacerr\/main\/posters\/piratezekk\/Season\d+\.(png|jpg)\?g=2$/);
   }
+  assert.match(browse({}).body.items[0].art[0].url, /^https:\/\/raw\.githubusercontent\.com\//);
+  assert.match(episode(1, 2).art[0].url, /^https:\/\/wsrv\.nl\/\?url=raw\.githubusercontent\.com\/.*&maxage=1y&g=2&cx=/);
 });
 
 test("the catalogue updates at the configured hour (UTC by default)", () => {
@@ -1067,14 +1072,14 @@ test("episodes get a 16:9 image cut from their arc's poster", () => {
   // starts 7% from the left and 8% down, 86% of the width, at 16:9.
   const crop = "&cx=70&cy=120&cw=860&ch=484&precrop&w=1280&h=720&fit=cover&output=jpg&q=85";
   const ep = episode(1, 2);
-  assert.deepEqual(ep.art, [{ role: "thumb", url: poster("piratezekk", "Season01.png") + crop }]);
+  assert.deepEqual(ep.art, [{ role: "thumb", url: posterCropped("piratezekk", "Season01.png", crop) }]);
   // Level-only walks and item detail carry it too.
   const walked = browse({ level: "episode", limit: 100 }).body.items.find((i: any) => i.id === "ep-1-2");
   assert.equal(walked.art[0].url, ep.art[0].url);
-  assert.equal(call("/ether/v1/kinds/onepace/items/ep-35-1").body.art[0].url, poster("piratezekk", "Season35.png") + crop);
+  assert.equal(call("/ether/v1/kinds/onepace/items/ep-35-1").body.art[0].url, posterCropped("piratezekk", "Season35.png", crop));
   // An arc without a poster in the set uses the show's.
   settings = { sources: "torrent", posterSet: "official" };
-  assert.equal(episode(0, 1).art[0].url, poster("official", "poster.png") + "&cx=128&cy=528&cw=811&ch=456&precrop&w=1280&h=720&fit=cover&output=jpg&q=85");
+  assert.equal(episode(0, 1).art[0].url, posterCropped("official", "poster.png", "&cx=128&cy=528&cw=811&ch=456&precrop&w=1280&h=720&fit=cover&output=jpg&q=85"));
   // No posters, no episode images.
   settings = { sources: "torrent", posterSet: "none" };
   assert.equal(episode(1, 2).art, undefined);

@@ -46,11 +46,11 @@ const POSTER_SETS = ["official", "piratezekk", "mizzoufan523"] as const;
 type PosterSet = (typeof POSTER_SETS)[number];
 const DEFAULT_POSTER_SET: PosterSet = "piratezekk";
 // Ether only takes artwork as TMDB paths or public http(s) links, which Ether
-// fetches itself, so the images can't ship inside the plugin. Poster links go
-// through wsrv.nl, an image cache: it fetches each file from GitHub once and
-// answers with "Cache-Control: public, max-age=31536000", so Ether keeps each
-// poster in its disk cache and the plugin never contacts GitHub. `v` is the
-// file's Git blob id, so a poster changed on GitHub gets a new link.
+// fetches itself, so the images can't ship inside the plugin. Posters link
+// straight to the files in the OnePacerr repository on GitHub
+// (raw.githubusercontent.com); the plugin itself never contacts GitHub.
+// `v` is the file's Git blob id, so a poster changed on GitHub gets a new
+// link (GitHub ignores the query).
 //
 // `g` is the link generation. Plex apps cache posters by URL, including ones
 // that failed to load, and Ether's Plex poster URL with overlays or a poster
@@ -58,10 +58,9 @@ const DEFAULT_POSTER_SET: PosterSet = "piratezekk";
 // Plex URL, so apps fetch it again instead of showing a cached blank. 2: posters
 // were blank in Plex grids with Ether 0.3.21 and earlier.
 const POSTER_GENERATION = 2;
-const POSTER_FILE = (set: PosterSet, name: string, sha?: string) =>
-  `https://wsrv.nl/?url=raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${encodeURIComponent(name)}&maxage=1y` +
-  (sha && /^[0-9a-f]{7,40}$/.test(sha) ? `&v=${sha.slice(0, 12)}` : "") +
-  `&g=${POSTER_GENERATION}`;
+const POSTER_PATH = (set: PosterSet, name: string) => `raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${encodeURIComponent(name)}`;
+const posterVersion = (sha?: string) => (sha && /^[0-9a-f]{7,40}$/.test(sha) ? `v=${sha.slice(0, 12)}&` : "");
+const POSTER_FILE = (set: PosterSet, name: string, sha?: string) => `https://${POSTER_PATH(set, name)}?${posterVersion(sha)}g=${POSTER_GENERATION}`;
 
 // mizzoufan523 has no show poster; the official one stands in.
 function fallbackShowPoster(): string {
@@ -718,8 +717,10 @@ function arcItem(a: StoredArc, count: number, posters: PosterMap | undefined): R
 
 const RESOLVE_TTL_SEC = 15 * 60;
 
-// The arc poster crop: a 16:9 piece of the poster's artwork, cut by the same
-// wsrv.nl image cache as the posters. Each set lays its posters out
+// The arc poster crop: a 16:9 piece of the poster's artwork. GitHub serves
+// files as they are, so the piece is cut by wsrv.nl, an image cache: it
+// fetches the poster from GitHub once and answers with a year-long cache
+// lifetime, so Ether keeps each crop in its disk cache. Each set lays its posters out
 // differently, so each has its own crop, as fractions of the poster: the left
 // edge and top of the piece, and its width. They sit inside the artwork, clear
 // of each set's border, frame and title. wsrv.nl crops in the poster's own
@@ -735,9 +736,9 @@ const POSTER_CROPS: Record<PosterSet, { x: number; y: number; w: number }> = {
 // Most posters' size, for a file the list has no size for.
 const POSTER_SIZE: Record<PosterSet, [number, number]> = { piratezekk: [1000, 1500], mizzoufan523: [1000, 1500], official: [1067, 1600] };
 
-/** The arc poster crop of one poster link. */
+/** The arc poster crop of one poster link, through wsrv.nl. */
 export function posterCrop(url: string): string {
-  const m = /\/posters\/([^/]+)\/([^&]+)&/.exec(url);
+  const m = /\/posters\/([^/]+)\/([^?&]+)/.exec(url);
   const set = (m && (POSTER_SETS as readonly string[]).includes(m[1]) ? m[1] : "official") as PosterSet;
   let name = "";
   try {
@@ -752,7 +753,10 @@ export function posterCrop(url: string): string {
   const ch = Math.round((cw * 9) / 16);
   const cx = Math.round(width * c.x);
   const cy = Math.max(0, Math.min(Math.round(height * c.y), height - ch));
-  return `${url}&cx=${cx}&cy=${cy}&cw=${cw}&ch=${ch}&precrop&w=1280&h=720&fit=cover&output=jpg&q=85`;
+  return (
+    `https://wsrv.nl/?url=${POSTER_PATH(set, name)}&maxage=1y&${posterVersion(f?.sha)}g=${POSTER_GENERATION}` +
+    `&cx=${cx}&cy=${cy}&cw=${cw}&ch=${ch}&precrop&w=1280&h=720&fit=cover&output=jpg&q=85`
+  );
 }
 
 /** An episode's arc poster image: its arc's poster, or the show's, cropped to 16:9. */
