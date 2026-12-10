@@ -7,7 +7,7 @@ Thanks for helping with the One Pace plugin for Ether. Bug reports, fixes and ne
 These keep the plugin listable in the [Ether plugin marketplace](https://github.com/braedonsaunders/ether-plugins). A change that breaks one won't be merged.
 
 - **The owner brings their own sources.** Episodes play only from releases the owner's indexers find, through Ether's Usenet and debrid pipelines. The plugin never ships torrent info hashes, magnet links or NZB links, and never builds one. `data/filelists.json` is keyed by torrent name for that reason, and episode hints carry no hashes or links. Hashes from the OnePacerr API are used only to recognise One Pace's torrents among the owner's search results.
-- **One network host.** The plugin only contacts `onepacerr.com`. Posters are links to GitHub (`raw.githubusercontent.com`) and episode crops are links through wsrv.nl, which Ether fetches itself, and anime stills come from Ether's own catalogue. A new host is a new permission and needs a good reason.
+- **One network host.** The plugin only contacts `onepacerr.com`. Posters are links to GitHub (`raw.githubusercontent.com`) that Ether fetches itself, and anime stills come from Ether's own catalogue. A new host is a new permission and needs a good reason.
 - **Minimum permissions.** `network: onepacerr.com`, `sources: search` and `catalog: read`, and the `ui` capability for the console page. Explain any change in the pull request.
 - **Bounded work.** Indexer searches run once per arc per day, in a job, only when someone plays an episode; never as a library-wide sweep. Keep requests to OnePacerr, indexers and Ether's catalogue capped as they are now.
 
@@ -27,7 +27,7 @@ Leave out indexer names you'd rather not share, API keys and links.
 - `src/plugin.ts`: the whole plugin, a hosted TypeScript plugin that Ether compiles and runs in QuickJS. Its sections, in order: the catalogue (OnePacerr's metadata, kept in KV and refreshed on the **Update catalogue** schedule), items and browse, the change feed, episode images, playback (the per-arc indexer search and release matching), resolve, and the console page.
 - `manifest.json`, `settings.schema.json` and `i18n/en.json`: the plugin's identity, permissions, settings and every visible string.
 - `data/filelists.json`: the files inside One Pace's torrents, keyed by torrent name, so an episode's file in an arc bundle is known without opening it.
-- `data/posters.json`: each poster set's files with their Git blob ids and pixel sizes. The arc poster crops (`POSTER_CROPS` in `src/plugin.ts`) are measured in those sizes.
+- `data/posters.json`: each poster set's files with their Git blob ids. A poster's link carries its blob id, so a poster changed on GitHub gets a new link.
 - `scripts/update-data.mjs`: rebuilds `data/` from the one-pace-api and OnePacerr repositories. `scripts/data-format.mjs` holds the formats, shared with the tests.
 - `tests/plugin.test.ts`: offline tests that replay recorded OnePacerr data (`tests/fixtures/`) through the handler with a mocked Ether host, including a fake indexer.
 - `tests/fixtures.json`: the recorded cases `ether plugin test` runs in Ether's own runtime, offline.

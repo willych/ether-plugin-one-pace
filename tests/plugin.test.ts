@@ -23,9 +23,6 @@ const file = (name: string) => () => ({ status: 200, body: fixture(name) });
 // The link the plugin gives Ether for a poster: the file on GitHub.
 const poster = (set: string, file: string, sha?: string) =>
   `https://raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${file}?` + (sha ? `v=${sha.slice(0, 12)}&` : "") + "g=2";
-// The link for an episode's arc poster crop: the same file, cut by the wsrv.nl image cache.
-const posterCropped = (set: string, file: string, crop: string) =>
-  `https://wsrv.nl/?url=raw.githubusercontent.com/eltharynd/OnePacerr/main/posters/${set}/${file}&maxage=1y&g=2` + crop;
 
 // The lists shipped with the plugin, built from the recorded one-pace-api
 // files the same way scripts/update-data.mjs builds data/.
@@ -978,13 +975,14 @@ test("a sync cut off after fetching but before storing fetches again next time",
 
 // ---------- posters and the update schedule ----------
 
-test("posters link straight to GitHub, and only the episode crops go through wsrv.nl", () => {
+test("every poster and episode image links straight to GitHub or TMDB, with no image service between", () => {
   const arcs = browse({ parentId: "one-pace" }).body.items;
   for (const a of arcs.filter((x: any) => x.art)) {
     assert.match(a.art[0].url, /^https:\/\/raw\.githubusercontent\.com\/eltharynd\/OnePacerr\/main\/posters\/piratezekk\/Season\d+\.(png|jpg)\?g=2$/);
   }
   assert.match(browse({}).body.items[0].art[0].url, /^https:\/\/raw\.githubusercontent\.com\//);
-  assert.match(episode(1, 2).art[0].url, /^https:\/\/wsrv\.nl\/\?url=raw\.githubusercontent\.com\/.*&maxage=1y&g=2&cx=/);
+  const all = JSON.stringify(browse({ level: "episode", limit: 100 }).body);
+  assert.ok(!all.includes("wsrv.nl"));
 });
 
 test("the catalogue updates at the configured hour (UTC by default)", () => {
@@ -1067,19 +1065,16 @@ test("changing the hour never brings two updates within 12 hours", () => {
 
 const metadataCalls = () => fetched.filter((u) => u === METADATA).length;
 
-test("episodes get a 16:9 image cut from their arc's poster", () => {
-  // A piratezekk poster without a listed size is taken as 1000x1500: the piece
-  // starts 7% from the left and 8% down, 86% of the width, at 16:9.
-  const crop = "&cx=70&cy=120&cw=860&ch=484&precrop&w=1280&h=720&fit=cover&output=jpg&q=85";
+test("episodes without a still show their arc's whole poster", () => {
   const ep = episode(1, 2);
-  assert.deepEqual(ep.art, [{ role: "thumb", url: posterCropped("piratezekk", "Season01.png", crop) }]);
+  assert.deepEqual(ep.art, [{ role: "thumb", url: poster("piratezekk", "Season01.png") }]);
   // Level-only walks and item detail carry it too.
   const walked = browse({ level: "episode", limit: 100 }).body.items.find((i: any) => i.id === "ep-1-2");
   assert.equal(walked.art[0].url, ep.art[0].url);
-  assert.equal(call("/ether/v1/kinds/onepace/items/ep-35-1").body.art[0].url, posterCropped("piratezekk", "Season35.png", crop));
+  assert.equal(call("/ether/v1/kinds/onepace/items/ep-35-1").body.art[0].url, poster("piratezekk", "Season35.png"));
   // An arc without a poster in the set uses the show's.
   settings = { sources: "torrent", posterSet: "official" };
-  assert.equal(episode(0, 1).art[0].url, posterCropped("official", "poster.png", "&cx=128&cy=528&cw=811&ch=456&precrop&w=1280&h=720&fit=cover&output=jpg&q=85"));
+  assert.equal(episode(0, 1).art[0].url, poster("official", "poster.png"));
   // No posters, no episode images.
   settings = { sources: "torrent", posterSet: "none" };
   assert.equal(episode(1, 2).art, undefined);
@@ -1319,9 +1314,9 @@ test("episodes show their first anime episode's still from Ether's catalogue", (
 test("a lookup moves forward through the seasons that hold later episodes", () => {
   catalogGet = onePieceCatalogue();
   // Wano's episodes cover anime episodes far beyond these seasons: no still,
-  // so they keep the arc poster crop, and the misses are remembered.
+  // so they keep the arc poster, and the misses are remembered.
   const wano = browse({ parentId: "arc-35" }).body.items;
-  assert.match(wano[0].art[0].url, /posters\/piratezekk\/Season35\.png.*&precrop/);
+  assert.match(wano[0].art[0].url, /posters\/piratezekk\/Season35\.png\?g=2$/);
   const calls = catalogCalls.length;
   browse({ parentId: "arc-35" });
   assert.equal(catalogCalls.length, calls, "misses are not retried at once");
@@ -1359,9 +1354,9 @@ test("lookups wait until Ether has stored One Piece", () => {
   assert.equal(episode(1, 2).art[0].url, "https://image.tmdb.org/t/p/w780/still1.jpg");
 });
 
-test("an episode with no still in the catalogue keeps the arc poster crop", () => {
+test("an episode with no still in the catalogue keeps the arc poster", () => {
   catalogGet = onePieceCatalogue({ 1: "" });
-  assert.match(episode(1, 2).art[0].url, /posters\/piratezekk\/Season01\.png.*&precrop/);
+  assert.match(episode(1, 2).art[0].url, /posters\/piratezekk\/Season01\.png\?g=2$/);
   assert.equal(episode(1, 3).art[0].url, "https://image.tmdb.org/t/p/w780/still2.jpg");
 });
 
@@ -1383,7 +1378,7 @@ test("a refused catalogue is left alone for a day", () => {
 test("Arc poster and None skip the catalogue", () => {
   catalogGet = onePieceCatalogue();
   settings = { sources: "torrent", episodeImages: "poster" };
-  assert.match(episode(1, 2).art[0].url, /posters\/piratezekk\/Season01\.png.*&precrop/);
+  assert.match(episode(1, 2).art[0].url, /posters\/piratezekk\/Season01\.png\?g=2$/);
   settings = { sources: "torrent", episodeImages: "none" };
   assert.equal(episode(1, 2).art, undefined);
   assert.equal(catalogCalls.length, 0);
@@ -1428,10 +1423,10 @@ test("the anime episodes an episode covers are read from the API's text", async 
 
 test("episode images follow the chosen order of preference", () => {
   catalogGet = onePieceCatalogue({ 1: "" });
-  const crop = /posters\/piratezekk\/Season01\.png.*&precrop/;
+  const arcPoster = /posters\/piratezekk\/Season01\.png\?g=2$/;
   // Romance Dawn 03 has a still (anime episode 2); Romance Dawn 02 doesn't (anime episode 1).
   settings = { sources: "torrent", episodeImages: "poster_still" };
-  assert.match(episode(1, 3).art[0].url, crop);
+  assert.match(episode(1, 3).art[0].url, arcPoster);
   settings = { sources: "torrent", episodeImages: "still" };
   assert.equal(episode(1, 3).art[0].url, "https://image.tmdb.org/t/p/w780/still2.jpg");
   assert.equal(episode(1, 2).art, undefined);
@@ -1441,7 +1436,7 @@ test("episode images follow the chosen order of preference", () => {
   // The development builds' "anime" means the default order.
   settings = { sources: "torrent", episodeImages: "anime" };
   assert.equal(episode(1, 3).art[0].url, "https://image.tmdb.org/t/p/w780/still2.jpg");
-  assert.match(episode(1, 2).art[0].url, crop);
+  assert.match(episode(1, 2).art[0].url, arcPoster);
 });
 
 test("quick update modes still read the whole set once a week", () => {
@@ -1455,27 +1450,6 @@ test("quick update modes still read the whole set once a week", () => {
   advance(DAY + HOUR);
   browse({});
   assert.equal(metadataFetches(), 2);
-});
-
-test("the arc poster crop uses each poster's own size and stays inside it", async () => {
-  const { posterCrop } = await import("../src/plugin.ts");
-  setBundledData(
-    { files: FIXTURE_FILES },
-    { posters: { ...FIXTURE_POSTERS, official: [{ name: "Season08.jpg", w: 756, h: 1134 }], mizzoufan523: [{ name: "Season01.png", w: 1000, h: 1500 }] } },
-  );
-  // A smaller official poster: the same fractions of its own size.
-  assert.match(posterCrop(poster("official", "Season08.jpg")), /&cx=91&cy=374&cw=575&ch=323&precrop/);
-  // mizzoufan523's artwork fills the poster: the piece sits lower, clear of the logo.
-  assert.match(posterCrop(poster("mizzoufan523", "Season01.png")), /&cx=50&cy=420&cw=900&ch=506&precrop/);
-  // Image sizes are read from the start of PNG and JPEG files.
-  // @ts-ignore: plain ES module
-  const { imageSize } = await import("../scripts/data-format.mjs");
-  const png = new Uint8Array(24);
-  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  png.set([0, 0, 0x03, 0xe8, 0, 0, 0x05, 0xdc], 16);
-  assert.deepEqual(imageSize(png), [1000, 1500]);
-  const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x04, 0x6e, 0x02, 0xf4, 3, 0, 0, 0, 0]);
-  assert.deepEqual(imageSize(jpg), [756, 1134]);
 });
 
 // ---------- console page and refresh ----------

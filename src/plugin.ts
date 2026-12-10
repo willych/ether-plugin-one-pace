@@ -25,7 +25,7 @@ import BUNDLED_POSTERS from "../data/posters.json" with { type: "json" };
 declare const ether: any;
 
 type BundledFiles = { at?: string; files: Record<string, string[][]> };
-type BundledPosters = { at?: string; posters: Partial<Record<string, Array<{ name: string; sha?: string; w?: number; h?: number }>>> };
+type BundledPosters = { at?: string; posters: Partial<Record<string, Array<{ name: string; sha?: string }>>> };
 let bundledFiles = BUNDLED_FILES as unknown as BundledFiles;
 let bundledPosters = BUNDLED_POSTERS as unknown as BundledPosters;
 
@@ -717,52 +717,14 @@ function arcItem(a: StoredArc, count: number, posters: PosterMap | undefined): R
 
 const RESOLVE_TTL_SEC = 15 * 60;
 
-// The arc poster crop: a 16:9 piece of the poster's artwork. GitHub serves
-// files as they are, so the piece is cut by wsrv.nl, an image cache: it
-// fetches the poster from GitHub once and answers with a year-long cache
-// lifetime, so Ether keeps each crop in its disk cache. Each set lays its posters out
-// differently, so each has its own crop, as fractions of the poster: the left
-// edge and top of the piece, and its width. They sit inside the artwork, clear
-// of each set's border, frame and title. wsrv.nl crops in the poster's own
-// pixels (&precrop), so the shipped poster list carries each file's size.
-const POSTER_CROPS: Record<PosterSet, { x: number; y: number; w: number }> = {
-  // Artwork in a frame on parchment, title below.
-  piratezekk: { x: 0.07, y: 0.08, w: 0.86 },
-  // Full-bleed artwork, logo and title at the bottom.
-  mizzoufan523: { x: 0.05, y: 0.28, w: 0.9 },
-  // A framed panel between the logo and the title, on a sky background.
-  official: { x: 0.12, y: 0.33, w: 0.76 },
-};
-// Most posters' size, for a file the list has no size for.
-const POSTER_SIZE: Record<PosterSet, [number, number]> = { piratezekk: [1000, 1500], mizzoufan523: [1000, 1500], official: [1067, 1600] };
-
-/** The arc poster crop of one poster link, through wsrv.nl. */
-export function posterCrop(url: string): string {
-  const m = /\/posters\/([^/]+)\/([^?&]+)/.exec(url);
-  const set = (m && (POSTER_SETS as readonly string[]).includes(m[1]) ? m[1] : "official") as PosterSet;
-  let name = "";
-  try {
-    name = m ? decodeURIComponent(m[2]) : "";
-  } catch {
-    name = "";
-  }
-  const f = (bundledPosters?.posters?.[set] || []).find((x) => x.name === name);
-  const [width, height] = f?.w && f?.h ? [f.w, f.h] : POSTER_SIZE[set];
-  const c = POSTER_CROPS[set];
-  const cw = Math.round(width * c.w);
-  const ch = Math.round((cw * 9) / 16);
-  const cx = Math.round(width * c.x);
-  const cy = Math.max(0, Math.min(Math.round(height * c.y), height - ch));
-  return (
-    `https://wsrv.nl/?url=${POSTER_PATH(set, name)}&maxage=1y&${posterVersion(f?.sha)}g=${POSTER_GENERATION}` +
-    `&cx=${cx}&cy=${cy}&cw=${cw}&ch=${ch}&precrop&w=1280&h=720&fit=cover&output=jpg&q=85`
-  );
-}
-
-/** An episode's arc poster image: its arc's poster, or the show's, cropped to 16:9. */
+/**
+ * An episode's arc poster image: its arc's whole poster, or the show's. Ether
+ * can't crop artwork and only takes links, so apps fit the poster into the
+ * episode's image themselves.
+ */
 function episodeStill(posters: PosterMap | undefined, arc: number): string | undefined {
   if (!posters) return undefined;
-  return posterCrop(posters.arcs[String(arc)] || posters.show || fallbackShowPoster());
+  return posters.arcs[String(arc)] || posters.show || fallbackShowPoster();
 }
 
 // TMDB's image CDN; Ether downloads these links with its own image service.
