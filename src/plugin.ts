@@ -1072,6 +1072,261 @@ function browse(req: Req, body: any): Res {
   return page(childrenOf(req, parentId), body);
 }
 
+// ---------- live search ----------
+//
+// Ether calls /search on a viewer's search of three or more characters and
+// stores what comes back. Its local search already finds titles, so this
+// mostly answers what a title search can't: the plugin's own ids, "arc 12
+// episode 3" or "s12e03", onepace.net links, the One Piece anime episode or
+// manga chapter an episode covers, a file's CRC32 or name, a torrent's info
+// hash, magnet or name, "<arc> 03", "<arc> arc" and "<saga> saga". Items
+// are built exactly as a sync builds them, so a search never stores a
+// different copy of an item. Searches read stored data only.
+
+/** What a query names directly: the show, an arc, an episode, a onepace.net anchor, or what an episode covers or ships as. */
+export type SearchTarget =
+  | { show: true }
+  | { arc: number; episode?: number }
+  | { slug: string; episode?: number }
+  | { anime: number }
+  | { chapter: number }
+  | { crc: string }
+  | { torrent: string; release?: string };
+
+const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
+
+/** A magnet's info hash as 40 hex digits, from hex or base32. */
+export function infoHashHex(hash: string): string {
+  const h = hash.toLowerCase();
+  if (/^[0-9a-f]{40}$/.test(h)) return h;
+  if (!/^[a-z2-7]{32}$/.test(h)) return "";
+  let bits = "";
+  for (const c of h) bits += BASE32.indexOf(c).toString(2).padStart(5, "0");
+  return bits.match(/.{4}/g)!.map((b) => parseInt(b, 2).toString(16)).join("");
+}
+
+/** onepace.net's anchor for a title: "Buggy's Crew" is "buggys-crew". */
+export function slugOf(title: string): string {
+  return title
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Reads a query that names an item: the plugin's ids (`one-pace`, `arc-12`,
+ * `ep-12-3`), "arc 12" / "arc 12 episode 3" (also "ep 3", "e3"), and
+ * onepace.net watch links, whose anchor is the arc's name with an optional
+ * two-digit episode (`#arlong-park-03`), or a special's own name.
+ */
+export function parseSearchTarget(query: string): SearchTarget | undefined {
+  const q = query.trim();
+  if (!q) return undefined;
+  if (/^one-pace$/i.test(q)) return { show: true };
+  let m = /^arc-(\d{1,3})$/i.exec(q);
+  if (m) return { arc: Number(m[1]) };
+  m = /^ep-(\d{1,3})-(\d{1,4})$/i.exec(q);
+  if (m) return { arc: Number(m[1]), episode: Number(m[2]) };
+  m = /^arc\s*#?\s*(\d{1,3})(?:\s*[,:\-–]?\s*(?:episode|ep|e)\.?\s*#?\s*(\d{1,4}))?$/i.exec(q);
+  if (m) return m[2] ? { arc: Number(m[1]), episode: Number(m[2]) } : { arc: Number(m[1]) };
+  // Arcs are seasons: "s12e03", "S12", "12x03".
+  m = /^s(\d{1,3})(?:\s*e(\d{1,4}))?$/i.exec(q) || /^(\d{1,3})x(\d{1,4})$/i.exec(q);
+  if (m) return m[2] ? { arc: Number(m[1]), episode: Number(m[2]) } : { arc: Number(m[1]) };
+  // One Piece's own numbering: anime episodes and manga chapters.
+  m = /^(?:one\s*piece\s+)?(?:anime\s+)?(?:episode|ep|e)\.?\s*#?\s*(\d{1,4})$/i.exec(q);
+  if (m) return { anime: Number(m[1]) };
+  m = /^(?:one\s*piece\s+)?(?:manga\s+)?(?:chapter|chap|ch)\.?\s*#?\s*(\d{1,4})$/i.exec(q);
+  if (m) return { chapter: Number(m[1]) };
+  // A file's CRC32, alone or as One Pace prints it in a file name ("[565515E3]").
+  m = /^\[?([0-9a-f]{8})\]?$/i.exec(q) || /\[([0-9a-f]{8})\]/i.exec(q);
+  if (m) return { crc: m[1].toUpperCase() };
+  // A torrent: its info hash or magnet link.
+  m = /^[0-9a-f]{40}$/i.exec(q);
+  if (m) return { torrent: m[0].toLowerCase() };
+  if (/^magnet:\?/i.test(q)) {
+    const hash = infoHashHex(/[?&]xt=urn:btih:([0-9a-z]+)/i.exec(q)?.[1] || "");
+    const release = releaseName(q);
+    if (hash) return release ? { torrent: hash, release } : { torrent: hash };
+    return undefined;
+  }
+  m = /^(?:https?:\/\/)?(?:www\.)?onepace\.net(?:[/?#]\S*)?$/i.exec(q);
+  if (m) {
+    const hash = q.indexOf("#");
+    let anchor = hash >= 0 ? q.slice(hash + 1) : "";
+    try {
+      anchor = decodeURIComponent(anchor);
+    } catch {
+      /* keep it as typed */
+    }
+    anchor = anchor.trim().toLowerCase();
+    // A link with no anchor is the show itself.
+    if (!anchor) return { show: true };
+    if (!/^[a-z0-9][a-z0-9.-]*$/.test(anchor)) return undefined;
+    const ep = /^(.+)-(\d{1,3})(\.\d+)?$/.exec(anchor);
+    if (!ep) return { slug: anchor };
+    // A half episode ("loguetown-01.5") has no number of its own here: its arc.
+    return ep[3] ? { slug: ep[1] } : { slug: ep[1], episode: Number(ep[2]) };
+  }
+  return undefined;
+}
+
+/** Folds text for matching: lower case, no accents, words split on anything else. */
+function searchWords(s: string): string[] {
+  return s
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+/** Every query word starts a word of the title. */
+function titleMatches(title: string, query: string[]): boolean {
+  const words = searchWords(title);
+  return query.length > 0 && query.every((q) => words.some((w) => w.startsWith(q)));
+}
+
+/** The listed items a query names directly, parents first. */
+function targetItems(req: Req, target: SearchTarget): Record<string, any>[] {
+  if ("show" in target) return [childrenOf(req, "")[0]];
+  const arcs = listedArcs(req, loadShow());
+  if ("slug" in target) {
+    const arc = arcs.find((x) => slugOf(x.arc.title) === target.slug);
+    if (arc) return targetItems(req, { arc: arc.arc.arc, episode: target.episode });
+    // A special's anchor is its own name, which may end in a number, so it
+    // is read back whole when no arc has the name before the number.
+    const whole = target.episode === undefined ? target.slug : `${target.slug}-${String(target.episode).padStart(2, "0")}`;
+    for (const x of arcs) {
+      const e = listedEpisodes(req, x.arc.arc).find((ep) => slugOf(ep.title) === whole);
+      if (e) return arcEpisodeItems(req, x.arc.arc, [e]);
+    }
+    return [];
+  }
+  const arc = arcs.find((x) => x.arc.arc === target.arc);
+  if (!arc) return [];
+  if (target.episode === undefined) return [arcItem(arc.arc, arc.count, postersFor(req))];
+  const e = listedEpisodes(req, target.arc).find((x) => x.episode === target.episode);
+  // An episode that isn't listed still finds its arc.
+  return e ? arcEpisodeItems(req, target.arc, [e]) : [arcItem(arc.arc, arc.count, postersFor(req))];
+}
+
+/** Arcs, then episodes, whose titles hold every word of the query. */
+function titleItems(req: Req, query: string, limit: number): Record<string, any>[] {
+  const words = searchWords(query);
+  if (!words.length) return [];
+  const posters = postersFor(req);
+  const arcs = listedArcs(req, loadShow());
+  const out: Record<string, any>[] = arcs.filter((x) => titleMatches(x.arc.title, words)).map((x) => arcItem(x.arc, x.count, posters));
+  for (const x of arcs) {
+    if (out.length >= limit) break;
+    const hits = listedEpisodes(req, x.arc.arc).filter((e) => titleMatches(e.title, words));
+    if (hits.length) out.push(...arcEpisodeItems(req, x.arc.arc, hits.slice(0, limit - out.length)));
+  }
+  return out.slice(0, limit);
+}
+
+/**
+ * Whether a list of numbers as OnePacerr writes them ("1 - 4, 19",
+ * "909-910", "Episode of East Blue, 312 (Intro)") holds n.
+ */
+export function numbersCover(list: string, n: number): boolean {
+  for (const m of (list || "").matchAll(/(\d+)(?:\s*-\s*(\d+))?/g)) {
+    const from = Number(m[1]);
+    if (n >= from && n <= (m[2] ? Number(m[2]) : from)) return true;
+  }
+  return false;
+}
+
+/** Each arc's matching episodes: one alone, or the arc then its episodes when there are several. */
+function groupedEpisodes(req: Req, match: (e: StoredEpisode) => boolean): Record<string, any>[] {
+  const posters = postersFor(req);
+  const out: Record<string, any>[] = [];
+  for (const x of listedArcs(req, loadShow())) {
+    const hits = listedEpisodes(req, x.arc.arc).filter(match);
+    if (hits.length > 1) out.push(arcItem(x.arc, x.count, posters));
+    if (hits.length) out.push(...arcEpisodeItems(req, x.arc.arc, hits));
+  }
+  return out;
+}
+
+/**
+ * The episodes that cover a One Piece anime episode or manga chapter; when
+ * no listed episode does, the arcs whose range holds it.
+ */
+function coveringItems(req: Req, key: "animeEpisodes" | "mangaChapters", n: number): Record<string, any>[] {
+  const arcs = listedArcs(req, loadShow());
+  const out: Record<string, any>[] = [];
+  for (const x of arcs) {
+    const hits = listedEpisodes(req, x.arc.arc).filter((e) => numbersCover(e[key], n));
+    if (hits.length) out.push(...arcEpisodeItems(req, x.arc.arc, hits));
+  }
+  if (out.length) return out;
+  const posters = postersFor(req);
+  return arcs.filter((x) => numbersCover(x.arc[key], n)).map((x) => arcItem(x.arc, x.count, posters));
+}
+
+/** What an episode covers or ships as. */
+function contentItems(req: Req, target: SearchTarget): Record<string, any>[] {
+  if ("anime" in target) return coveringItems(req, "animeEpisodes", target.anime);
+  if ("chapter" in target) return coveringItems(req, "mangaChapters", target.chapter);
+  if ("crc" in target) return groupedEpisodes(req, (e) => e.files.some((f) => f.crc32 === target.crc));
+  if ("torrent" in target) {
+    const release = target.release?.toLowerCase();
+    return groupedEpisodes(req, (e) => e.files.some((f) => f.infoHash === target.torrent || (!!release && f.release?.toLowerCase() === release)));
+  }
+  return targetItems(req, target);
+}
+
+const named = (s: string) => slugOf(s);
+
+/**
+ * A query in words: a torrent's name, a file name, "<arc> 03" or "<arc>
+ * episode 3" (One Pace's own naming), "<arc> arc", "<saga> saga", or words
+ * of titles. A saga's name finds its arcs ahead of title matches.
+ */
+function wordItems(req: Req, query: string, limit: number): Record<string, any>[] {
+  const lower = query.toLowerCase();
+  if (query.startsWith("[")) {
+    const hits = groupedEpisodes(req, (e) => e.files.some((f) => f.release?.toLowerCase() === lower || f.file?.toLowerCase() === lower));
+    if (hits.length) return hits;
+  }
+  // A file or torrent name: "[One Pace][69-71] Arlong Park 01 [1080p][En Sub].mp4" reads as "Arlong Park 01".
+  const words = query.replace(/\[[^\]]*\]/g, " ").replace(/\.(?:mkv|mp4|avi|m4v|webm)$/i, "").replace(/\s+/g, " ").trim();
+  if (!words) return [];
+  const arcs = listedArcs(req, loadShow());
+  const arcNamed = (s: string) => arcs.find((x) => named(x.arc.title) === named(s));
+  let m = /^(.*\S)\s+arc$/i.exec(words);
+  if (m && arcNamed(m[1])) return targetItems(req, { arc: arcNamed(m[1])!.arc.arc });
+  m = /^(.*?\S)(?:\s+arc)?[\s,:–-]*(?:(?:episode|ep|e)\.?\s*#?\s*)?(\d{1,3})(\.\d+)?$/i.exec(words);
+  if (m && !arcNamed(words) && arcNamed(m[1])) {
+    const arc = arcNamed(m[1])!.arc.arc;
+    // A half episode ("Loguetown 01.5") has no number of its own here: its arc.
+    return targetItems(req, m[3] ? { arc } : { arc, episode: Number(m[2]) });
+  }
+  const sagaName = /^(.*\S)\s+saga$/i.exec(words)?.[1] || words;
+  const posters = postersFor(req);
+  const saga = arcs.filter((x) => x.arc.saga && named(x.arc.saga) === named(sagaName)).map((x) => arcItem(x.arc, x.count, posters));
+  if (sagaName !== words && saga.length) return saga;
+  const out = [...saga];
+  for (const item of titleItems(req, words, limit)) if (!out.some((x) => x.id === item.id)) out.push(item);
+  return out;
+}
+
+function search(req: Req, body: any): Res {
+  const query = text(body.query);
+  const limit = Math.max(1, Math.min(200, Number(body.limit) || 50));
+  const target = parseSearchTarget(query);
+  // A query that names an item answers with that item only; otherwise a
+  // search in words. A CRC32 or torrent nothing ships as is read as words.
+  let items = target ? contentItems(req, target) : [];
+  if (!target || (!items.length && ("crc" in target || "torrent" in target))) items = wordItems(req, query, limit);
+  return ok({ items: items.slice(0, limit) });
+}
+
 // ---------- change feed ----------
 //
 // Ether's scheduled syncs ask /changes for what changed since a cursor, so a
@@ -1930,6 +2185,7 @@ export function handle(req: Req): Res {
 
     if (route === "browse") return browse(req, body);
     if (route === "changes") return changes(req, body);
+    if (route === "search") return search(req, body);
     if (route.startsWith("items/")) {
       const item = detail(req, decodeURIComponent(route.slice("items/".length)));
       return item ? ok(item) : fail(404, "not_found", "Item not found.");

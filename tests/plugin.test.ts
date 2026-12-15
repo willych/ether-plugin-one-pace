@@ -84,7 +84,7 @@ function reset() {
   },
 };
 
-const { handle, setBundledData } = await import("../src/plugin.ts");
+const { handle, setBundledData, parseSearchTarget, slugOf, numbersCover, infoHashHex } = await import("../src/plugin.ts");
 const fixtureBundled = () => setBundledData({ files: FIXTURE_FILES }, { posters: FIXTURE_POSTERS });
 const call = (path: string, body: unknown = {}) => handle({ method: "POST", path, body }) as { status: number; body: any };
 const browse = (body: unknown) => call("/ether/v1/kinds/onepace/browse", body);
@@ -359,6 +359,153 @@ test("item detail by id", () => {
   assert.equal(call("/ether/v1/kinds/onepace/items/arc-35").body.title, "Wano");
   assert.equal(call("/ether/v1/kinds/onepace/items/ep-1-4").body.title, "The First");
   assert.equal(call("/ether/v1/kinds/onepace/items/ep-9-9").status, 404);
+});
+
+// ---------- live search ----------
+
+const search = (query: string, limit?: number) => call("/ether/v1/kinds/onepace/search", { query, limit });
+const ids = (res: { body: any }) => res.body.items.map((i: any) => i.id);
+
+test("search queries that name an item are recognised", () => {
+  assert.deepEqual(parseSearchTarget("one-pace"), { show: true });
+  assert.deepEqual(parseSearchTarget(" ARC-12 "), { arc: 12 });
+  assert.deepEqual(parseSearchTarget("ep-12-3"), { arc: 12, episode: 3 });
+  assert.deepEqual(parseSearchTarget("arc 12"), { arc: 12 });
+  assert.deepEqual(parseSearchTarget("Arc #12"), { arc: 12 });
+  assert.deepEqual(parseSearchTarget("arc 12 episode 3"), { arc: 12, episode: 3 });
+  assert.deepEqual(parseSearchTarget("arc 12, ep 3"), { arc: 12, episode: 3 });
+  assert.deepEqual(parseSearchTarget("arc12 e3"), { arc: 12, episode: 3 });
+  assert.deepEqual(parseSearchTarget("https://onepace.net/en/watch#arlong-park-03"), { slug: "arlong-park", episode: 3 });
+  assert.deepEqual(parseSearchTarget("onepace.net/en/watch#Arlong-Park"), { slug: "arlong-park" });
+  assert.deepEqual(parseSearchTarget("https://www.onepace.net/es/watch#loguetown-01.5"), { slug: "loguetown" });
+  assert.deepEqual(parseSearchTarget("https://onepace.net/en/watch#one-piece-fan-letter"), { slug: "one-piece-fan-letter" });
+  assert.deepEqual(parseSearchTarget("https://onepace.net/en"), { show: true });
+  assert.deepEqual(parseSearchTarget("s12e03"), { arc: 12, episode: 3 });
+  assert.deepEqual(parseSearchTarget("S1"), { arc: 1 });
+  assert.deepEqual(parseSearchTarget("12x03"), { arc: 12, episode: 3 });
+  assert.deepEqual(parseSearchTarget("episode 3"), { anime: 3 });
+  assert.deepEqual(parseSearchTarget("One Piece episode 1071"), { anime: 1071 });
+  assert.deepEqual(parseSearchTarget("ep. #37"), { anime: 37 });
+  assert.deepEqual(parseSearchTarget("anime episode 19"), { anime: 19 });
+  assert.deepEqual(parseSearchTarget("chapter 100"), { chapter: 100 });
+  assert.deepEqual(parseSearchTarget("One Piece ch. 1044"), { chapter: 1044 });
+  assert.deepEqual(parseSearchTarget("manga chapter 3"), { chapter: 3 });
+  assert.deepEqual(parseSearchTarget("565515e3"), { crc: "565515E3" });
+  assert.deepEqual(parseSearchTarget("[565515E3]"), { crc: "565515E3" });
+  assert.deepEqual(parseSearchTarget("[One Pace][69-71] Arlong Park 01 [1080p][En Sub][565515E3].mp4"), { crc: "565515E3" });
+  assert.deepEqual(parseSearchTarget("CDAB4A928DBBFF643BBE5531F216EB36A60C85AF"), { torrent: "cdab4a928dbbff643bbe5531f216eb36a60c85af" });
+  assert.deepEqual(parseSearchTarget("magnet:?xt=urn:btih:cdab4a928dbbff643bbe5531f216eb36a60c85af&dn=%5BOne+Pace%5D%5B1-7%5D+Romance+Dawn+%5B1080p%5D&tr=udp"), {
+    torrent: "cdab4a928dbbff643bbe5531f216eb36a60c85af",
+    release: "[One Pace][1-7] Romance Dawn [1080p]",
+  });
+  for (const q of ["", "romance dawn", "arc", "ep-12", "episode", "chapter one", "magnet:?xt=urn:btih:xyz", "[1080p]", "arc-12-3", "https://example.com/#arc-1", "onepace.network/x", "https://onepace.net/#<script>"]) {
+    assert.equal(parseSearchTarget(q), undefined, q);
+  }
+});
+
+test("onepace.net anchors are titles in lower case, joined by hyphens", () => {
+  assert.equal(slugOf("Arlong Park"), "arlong-park");
+  assert.equal(slugOf("The Adventures of Buggy's Crew"), "the-adventures-of-buggys-crew");
+  assert.equal(slugOf("The Trials of Koby-Meppo"), "the-trials-of-koby-meppo");
+  assert.equal(slugOf("If You Could Go Anywhere: The Adventures of the Straw Hats"), "if-you-could-go-anywhere-the-adventures-of-the-straw-hats");
+});
+
+test("search finds an item by its id, arc and episode number, or onepace.net link", () => {
+  assert.deepEqual(ids(search("one-pace")), ["one-pace"]);
+  assert.deepEqual(ids(search("arc-35")), ["arc-35"]);
+  assert.deepEqual(ids(search("ep-1-4")), ["ep-1-4"]);
+  assert.deepEqual(ids(search("arc 1 episode 2")), ["ep-1-2"]);
+  assert.deepEqual(ids(search("arc 0")), ["arc-0"]);
+  assert.deepEqual(ids(search("https://onepace.net/en/watch#romance-dawn-03")), ["ep-1-3"]);
+  assert.deepEqual(ids(search("https://onepace.net/en/watch#wano")), ["arc-35"]);
+  assert.deepEqual(ids(search("https://onepace.net/en/watch#one-piece-fan-letter")), ["ep-0-1"]);
+  // An episode that isn't there finds its arc; an arc that isn't there finds nothing.
+  assert.deepEqual(ids(search("ep-1-9")), ["arc-1"]);
+  assert.deepEqual(ids(search("arc-9")), []);
+  assert.deepEqual(ids(search("https://onepace.net/en/watch#skypiea-02")), []);
+});
+
+test("search answers with the items a sync stores", () => {
+  assert.deepEqual(search("ep-1-2").body.items[0], episode(1, 2));
+  assert.deepEqual(search("arc-1").body.items[0], browse({ parentId: "one-pace" }).body.items[1]);
+  assert.deepEqual(search("one-pace").body.items[0], browse({}).body.items[0]);
+});
+
+test("search by title finds arcs, then episodes", () => {
+  assert.deepEqual(ids(search("romance dawn")), ["arc-1", "ep-0-5", "ep-1-1"]);
+  assert.deepEqual(ids(search("straw hat")), ["ep-0-4", "ep-1-2"]);
+  assert.deepEqual(ids(search("WAPOL")), ["ep-0-2"]);
+  assert.deepEqual(ids(search("romance dawn", 2)), ["arc-1", "ep-0-5"]);
+  assert.deepEqual(ids(search("nothing like this")), []);
+});
+
+test("anime episode and chapter lists are read as numbers and ranges", () => {
+  assert.ok(numbersCover("1 - 4, 19", 19));
+  assert.ok(numbersCover("1 - 4, 19", 3));
+  assert.ok(!numbersCover("1 - 4, 19", 5));
+  assert.ok(numbersCover("909-910", 910));
+  assert.ok(numbersCover("Episode of East Blue, 312 (Intro)", 312));
+  assert.ok(!numbersCover("", 1));
+  assert.equal(infoHashHex("ZWVUVEUNXP7WIO56KUY7EFXLG2TAZBNP"), "cdab4a928dbbff643bbe5531f216eb36a60c85af");
+  assert.equal(infoHashHex("not a hash"), "");
+});
+
+test("search finds the episode that covers a One Piece anime episode or manga chapter", () => {
+  assert.deepEqual(ids(search("episode 19")), ["ep-1-3"]);
+  assert.deepEqual(ids(search("One Piece episode 1")), ["ep-1-2"]);
+  assert.deepEqual(ids(search("ep 890")), ["ep-35-1"]);
+  assert.deepEqual(ids(search("episode 312")), ["ep-1-1"]);
+  // Only the arc's range holds it: the arc.
+  assert.deepEqual(ids(search("episode 4")), ["arc-1"]);
+  assert.deepEqual(ids(search("episode 1000")), ["arc-35"]);
+  assert.deepEqual(ids(search("episode 2000")), []);
+  assert.deepEqual(ids(search("chapter 6")), ["ep-1-4"]);
+  assert.deepEqual(ids(search("ch. 910")), ["ep-35-1"]);
+  assert.deepEqual(ids(search("chapter 1000")), ["arc-35"]);
+  assert.deepEqual(search("episode 19").body.items[0], episode(1, 3));
+});
+
+test("search finds an episode by its file's CRC32 or name, and a torrent's episodes by its hash, magnet or name", () => {
+  assert.deepEqual(ids(search("E5F09F49")), ["ep-1-1"]);
+  assert.deepEqual(ids(search("[a465972a]")), ["ep-1-2"]);
+  assert.deepEqual(ids(search("[One Pace][1] Romance Dawn 01 [1080p][E5F09F49].mkv")), ["ep-1-1"]);
+  // A file name whose CRC32 isn't known reads as "<arc> <episode>".
+  assert.deepEqual(ids(search("[One Pace][3-4] Romance Dawn 03 [1080p][00000000].mkv")), ["ep-1-3"]);
+  // A bundle finds its arc, then its episodes.
+  const dawn = ["arc-1", "ep-1-1", "ep-1-2", "ep-1-3", "ep-1-4"];
+  assert.deepEqual(ids(search("cdab4a928dbbff643bbe5531f216eb36a60c85af")), dawn);
+  assert.deepEqual(ids(search("magnet:?xt=urn:btih:ZWVUVEUNXP7WIO56KUY7EFXLG2TAZBNP")), dawn);
+  assert.deepEqual(ids(search("magnet:?xt=urn:btih:" + "0".repeat(40) + "&dn=%5BOne+Pace%5D%5B1-7%5D+Romance+Dawn+%5B1080p%5D")), dawn);
+  assert.deepEqual(ids(search("[One Pace][1-7] Romance Dawn [1080p]")), dawn);
+  assert.deepEqual(ids(search("a3b449356e0e57fac111b7382d55d0a1fa5ddafb")), ["arc-0", "ep-0-3", "ep-0-6"]);
+  assert.deepEqual(ids(search("a95a47258e52e42532aa2960a0e0a979c1d259a8")), ["ep-35-1"]);
+  assert.deepEqual(ids(search("0".repeat(40))), []);
+  assert.deepEqual(ids(search("deadbeef")), []);
+});
+
+test("search reads One Pace's naming, arc and saga names", () => {
+  assert.deepEqual(ids(search("Romance Dawn 03")), ["ep-1-3"]);
+  assert.deepEqual(ids(search("Romance Dawn episode 2")), ["ep-1-2"]);
+  assert.deepEqual(ids(search("romance dawn, ep 4")), ["ep-1-4"]);
+  assert.deepEqual(ids(search("Wano 01")), ["ep-35-1"]);
+  assert.deepEqual(ids(search("Romance Dawn 01.5")), ["arc-1"]);
+  assert.deepEqual(ids(search("Romance Dawn 9")), ["arc-1"]);
+  assert.deepEqual(ids(search("Romance Dawn Arc")), ["arc-1"]);
+  assert.deepEqual(ids(search("wano arc")), ["arc-35"]);
+  assert.deepEqual(ids(search("East Blue Saga")), ["arc-1"]);
+  assert.deepEqual(ids(search("four emperors")), ["arc-35"]);
+  // A special's title that ends in a number is still a title.
+  assert.deepEqual(ids(search("Romance Dawn, Version 2")), ["ep-0-5"]);
+  assert.deepEqual(ids(search("Gaimon 01")), ["ep-0-7"]);
+});
+
+test("search leaves out hidden placeholder episodes", () => {
+  settings = { sources: "torrent", placeholders: "hide" };
+  assert.deepEqual(ids(search("otama")), []);
+  assert.deepEqual(ids(search("ep-35-64")), ["arc-35"]);
+  assert.deepEqual(ids(search("E6DBAAB1")), []);
+  assert.deepEqual(ids(search("4d04775faae4513ad07eb10774e1335c64a6d810")), []);
+  assert.deepEqual(ids(search("chapter 1016")), ["arc-35"]);
 });
 
 const HOUR = 60 * 60 * 1000;
