@@ -105,8 +105,8 @@ git tag v<version>
 git push origin v<version>
 ```
 
-`.github/workflows/release.yml` checks that the tag matches the manifest, runs the same checks, packs `community.onepace-<version>.etherpkg` and attaches it to a GitHub release. Packing is reproducible, so the asset's SHA-256 matches a local build of the same commit. Paste the version's changelog section into the release notes.
+`.github/workflows/release.yml` checks that the tag matches the manifest, runs the same checks, packs `community.onepace-<version>.etherpkg` and attaches it to a GitHub release. Packing is reproducible, so the asset's SHA-256 matches a local build of the same commit. Paste the version's changelog section into the release notes above the `minEther:` line, and keep that line: the marketplace's release sync reads it.
 
 ## Marketplace
 
-The plugin is listed through `plugins/community.onepace.yaml` in [braedonsaunders/ether-plugins](https://github.com/braedonsaunders/ether-plugins). The release run's summary prints the new version's entry, with its SHA-256 and `minEther: 0.3.22`. Add it at the top of `versions:` by pull request, keeping the older versions, and update `capabilities` and `permissions` when they change. Follow that repository's `CONTRIBUTING.md` and pull request template; a release that widens permissions is reviewed like a new plugin.
+The plugin is listed through `plugins/community.onepace.yaml` in [braedonsaunders/ether-plugins](https://github.com/braedonsaunders/ether-plugins). It's also in that repository's `community.txt`, so a pull request for each new release is opened there within about an hour, and a maintainer merges it. If that doesn't happen, the release run's summary prints the new version's entry, with its SHA-256 and `minEther: 0.3.22`: add it at the top of `versions:` by pull request, keeping the older versions. Changes to the plugin's name, description or icon always need a pull request. Follow that repository's `CONTRIBUTING.md` and pull request template; a release that widens permissions is reviewed like a new plugin.
