@@ -12,6 +12,8 @@ Install **One Pace** from **Plugins › Marketplace** in Ether, or download the 
 
 Updates arrive through the Marketplace. To update from a downloaded `.etherpkg` instead, open the plugin's menu under **Plugins** and choose **Update from file…** (Ether 0.3.32 or later): it keeps the plugin's settings and stored data, so there's no need to remove it first.
 
+**Coming from 1.0.5 or earlier?** The plugin's id changed from `com.willych.onepace.catalogue` to `community.onepace` in 1.0.6, and Ether treats that as a different plugin. Install this one, set your settings again, then uninstall the old one. Watch history from the old library doesn't carry over.
+
 Episodes play from releases your own indexers find, so you need indexers set up in Ether: Usenet indexers and a Usenet provider for Usenet, torrent indexers (for example nyaa) and a debrid service for torrents. The plugin ships no torrent links of its own. With **Cached torrents only** turned off, Ether sends uncached torrents to your debrid service and answers "preparing" until they are ready. With Ether 0.3.23 or later, the plugin knows when no debrid service is enabled: it then skips torrents, so plays come from Usenet and no torrent is opened in vain.
 
 ## Settings

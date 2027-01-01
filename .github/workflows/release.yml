@@ -2,7 +2,7 @@ name: Release
 
 # Push a tag named after the manifest version (v1.0.0) to build the package
 # from this commit and attach it to a GitHub release. The job prints the
-# plugins/com.willych.onepace.catalogue.yaml entry for
+# plugins/community.onepace.yaml entry for
 # https://github.com/braedonsaunders/ether-plugins.
 on:
   push:
@@ -16,9 +16,9 @@ env:
   # local build of the same commit byte for byte; also checked with the
   # latest Ether and with the release the ether-plugins marketplace uses.
   ETHER_VERSION: "0.3.22"
-  LATEST_ETHER: "0.3.35"
-  MARKETPLACE_ETHER: "0.3.21"
-  PLUGIN_ID: com.willych.onepace.catalogue
+  LATEST_ETHER: "0.4.2"
+  MARKETPLACE_ETHER: "0.4.2"
+  PLUGIN_ID: community.onepace
   # The oldest Ether this plugin is tested on (`ether plugin publish` writes 0.3.14).
   MIN_ETHER: "0.3.22"
 

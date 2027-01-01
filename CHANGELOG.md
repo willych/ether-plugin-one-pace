@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.6
+
+### Changed
+
+- **New plugin id.** The plugin's id is now `community.onepace` instead of `com.willych.onepace.catalogue`. Nothing else about how it works has changed.
+- Tested with Ether 0.4.2.
+
+### Upgrading from 1.0.5 or earlier
+
+Ether treats a new id as a different plugin, so this version doesn't arrive as an update to the one you have:
+
+1. Note your One Pace settings, then install **One Pace** (`community.onepace`) and set them again.
+2. Uninstall the old plugin (`com.willych.onepace.catalogue`). Until you do, you have two One Pace libraries.
+
+The new plugin makes a new library, so watch history and favourites from the old one don't carry over. Uninstalling the old plugin deletes its library and that library's watch history.
+
 ## 1.0.5
 
 ### Changed
