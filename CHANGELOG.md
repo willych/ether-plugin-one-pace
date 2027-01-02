@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.7
+
+### New
+
+Ether's search now also asks the plugin, so it finds arcs and episodes by more than their titles. Thanks to [EsmailELBoBDev2](https://github.com/EsmailELBoBDev2) for this.
+
+- **By number.** `arc 12`, `arc 12 episode 3`, `s12e03`, `Arlong Park 03`, or an item's id (`arc-12`, `ep-12-3`).
+- **By what an episode covers.** A One Piece anime episode (`episode 37`) or manga chapter (`chapter 100`) finds the One Pace episodes that cover it, or the arc when OnePacerr lists only the arc's range. A saga's name (`East Blue Saga`) finds its arcs.
+- **By link, file or torrent.** A onepace.net watch link, a file's CRC32 or name, or a torrent's info hash, magnet link or name. A torrent search only compares what's typed with the hashes and names in OnePacerr's data and answers with library items. Episodes still play only from releases your own indexers find, and the plugin still ships no hashes and builds no magnet links.
+
 ## 1.0.6
 
 ### Changed
